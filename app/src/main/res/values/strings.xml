@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Telegram WS Proxy</string>
+    <string name="app_name">Telegram WS Proxy Local</string>
     <string name="status_connecting">Connecting</string>
     <string name="status_connected">Connected</string>
     <string name="status_disconnected">Disconnected</string>
@@ -29,6 +29,8 @@
     <string name="experimental_mode">Experimental mode</string>
     <string name="done">Done</string>
     <string name="telegram_not_found">Telegram not found!</string>
+    <string name="choose_telegram_client">Choose a Telegram client</string>
+    <string name="telegram_link_copied">Could not open Telegram. Proxy link copied.</string>
     <string name="event_log">Event log</string>
     <string name="clear">Clear</string>
     <string name="null_logs_disabled">NULL - logs disabled</string>

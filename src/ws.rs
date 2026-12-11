@@ -765,17 +765,6 @@ async fn read_line<R: AsyncReadExt + Unpin>(reader: &mut R) -> Result<String, Ws
     Ok(String::from_utf8_lossy(&buf).to_string())
 }
 
-// wsConnectOnce — заголовки 1-в-1 как в Python raw_websocket.py (без User-Agent).
-pub async fn ws_connect_once(
-    dial_addr: &str,
-    domain: &str,
-    path: &str,
-    timeout: Duration,
-) -> Result<RawWebSocket, WsError> {
-    let secure = !DISABLE_SECURE.load(Ordering::Relaxed);
-    ws_connect_once_full(dial_addr, domain, path, timeout, None, secure).await
-}
-
 pub async fn ws_connect_once_full(
     dial_addr: &str,
     domain: &str,

@@ -571,7 +571,7 @@ impl CfWorkerPool {
                     e.worker_domain,
                     now - e.created
                 );
-                self.schedule_refill(dc, fallback_dst, worker_domains).await;
+                self.refill_now(dc, fallback_dst, worker_domains).await;
                 Some((e.ws, e.worker_domain))
             }
             None => {
@@ -579,18 +579,6 @@ impl CfWorkerPool {
                 None
             }
         }
-    }
-
-    async fn schedule_refill(&self, dc: i32, fallback_dst: String, worker_domains: Vec<String>) {
-        {
-            let mut r = self.refilling.lock().await;
-            if r.contains(&dc) {
-                return;
-            }
-            r.insert(dc);
-        }
-        // PER_DC_LIMIT уважаем через проверку размера в refill.
-        let _ = (fallback_dst, worker_domains);
     }
 
     pub async fn refill_now(
@@ -614,7 +602,6 @@ impl CfWorkerPool {
         let pool = self.clone();
         let cancel = self.cancel_token.clone();
         tokio::spawn(async move {
-            let _cancel = cancel;
             {
                 let map = pool.idle.lock().await;
                 let cur = map.get(&dc).map(|b| b.len()).unwrap_or(0);
@@ -623,10 +610,11 @@ impl CfWorkerPool {
                     return;
                 }
             }
-            if let Some((ws, domain)) = pool
-                .connect_one(worker_domains.clone(), fallback_dst.clone(), dc)
-                .await
-            {
+            let connection = tokio::select! {
+                _ = cancel.cancelled() => None,
+                connection = pool.connect_one(worker_domains, fallback_dst, dc) => connection,
+            };
+            if let Some((ws, domain)) = connection {
                 let mut map = pool.idle.lock().await;
                 map.entry(dc)
                     .or_insert_with(VecDeque::new)
@@ -647,13 +635,10 @@ impl CfWorkerPool {
         fallback_dst: String,
         dc: i32,
     ) -> Option<(RawWebSocket, String)> {
-        let secure = !DISABLE_SECURE.load(Ordering::Relaxed);
         let query = format!("dst={}&dc={}", fallback_dst, dc);
         let path = format!("/apiws?{}", query);
         for worker_domain in self.available_domains(worker_domains).await {
-            match ws_connect_full_opts(&worker_domain, &worker_domain, &path, 8.0, None, Some(secure))
-                .await
-            {
+            match cf_connect_worker(&worker_domain, &path, 8.0).await {
                 Ok(ws) => return Some((ws, worker_domain)),
                 Err(exc) => {
                     self.report_failure(&worker_domain, &exc).await;
@@ -1282,41 +1267,35 @@ async fn cfproxy_acquire_ws(
     let mut ws: Option<RawWebSocket> = None;
     let mut chosen_domain = String::new();
 
-    if !ordered.is_empty() && !ordered[0].is_empty() {
-        let (w, d) = try_cfproxy_base_domain(dc, &ordered[0], ws_path).await;
+    if !ordered[0].is_empty() {
+        let (w, d) = tokio::select! {
+            _ = cancel_token.cancelled() => return None,
+            result = try_cfproxy_base_domain(dc, &ordered[0], ws_path) => result,
+        };
         ws = w;
         chosen_domain = d;
     }
 
     if ws.is_none() && ordered.len() > 1 {
-        let remaining_domains: Vec<String> = ordered[1..].to_vec();
         let sem = Arc::new(tokio::sync::Semaphore::new(CFPROXY_FALLBACK_PARALLEL));
-        let mut handles = Vec::new();
-        for bd in remaining_domains {
+        let mut attempts = tokio::task::JoinSet::new();
+        for bd in ordered.into_iter().skip(1) {
             let sem = sem.clone();
-            let cancel = cancel_token.clone();
             let ws_path = ws_path.to_string();
-            handles.push(tokio::spawn(async move {
-                tokio::select! {
-                    _ = cancel.cancelled() => None,
-                    r = async {
-                        let _p = sem.acquire().await.ok()?;
-                        let (w, d) = try_cfproxy_base_domain(dc, &bd, &ws_path).await;
-                        w.map(|ws| (ws, d))
-                    } => r,
-                }
-            }));
+            attempts.spawn(async move {
+                let _permit = sem.acquire().await.ok()?;
+                let (w, d) = try_cfproxy_base_domain(dc, &bd, &ws_path).await;
+                w.map(|ws| (ws, d))
+            });
         }
-        for h in handles {
-            if let Ok(Some((w, d))) = h.await {
-                if ws.is_none() {
-                    ws = Some(w);
-                    chosen_domain = d;
-                } else {
-                    tokio::spawn(async move {
-                        w.close().await;
-                    });
-                }
+        while let Some(attempt) = tokio::select! {
+            _ = cancel_token.cancelled() => return None,
+            attempt = attempts.join_next() => attempt,
+        } {
+            if let Ok(Some((w, d))) = attempt {
+                ws = Some(w);
+                chosen_domain = d;
+                break;
             }
         }
     }
@@ -1369,7 +1348,7 @@ where
     let use_cf = CFPROXY_ENABLED.load(Ordering::Relaxed) && !is_test;
     let worker_domains = CF_WORKER_DOMAINS.read().clone();
     let ws_path = ws_path_for(is_test);
-    let secure_port = if DISABLE_SECURE.load(Ordering::Relaxed) { 80 } else { 443 };
+    let tcp_port = 443;
     let use_worker = !worker_domains.is_empty() && !fallback_dst.is_empty() && !is_test;
 
     // Шаг 1: worker-ws (без halves) — порт _cfproxy_worker_fallback.
@@ -1385,7 +1364,6 @@ where
             );
             Some(ws)
         } else {
-            let secure = !DISABLE_SECURE.load(Ordering::Relaxed);
             let query = format!("dst={}&dc={}", fallback_dst, dc);
             let path = format!("/apiws?{}", query);
             let mut found = None;
@@ -1394,16 +1372,7 @@ where
                     "[{}] DC{}{} -> trying CF worker {} for {}",
                     label, dc, m_tag, worker_domain, fallback_dst
                 );
-                match ws_connect_full_opts(
-                    &worker_domain,
-                    &worker_domain,
-                    &path,
-                    10.0,
-                    None,
-                    Some(secure),
-                )
-                .await
-                {
+                match cf_connect_worker(&worker_domain, &path, 10.0).await {
                     Ok(ws) => {
                         found = Some(ws);
                         break;
@@ -1480,13 +1449,13 @@ where
     if !fallback_dst.is_empty() {
         linfo!(
             "[{}] DC{}{} -> TCP fallback to {}:{}",
-            label, dc, m_tag, fallback_dst, secure_port
+            label, dc, m_tag, fallback_dst, tcp_port
         );
         return tcp_fallback(
             conn_read,
             conn_write,
             &fallback_dst,
-            secure_port,
+            tcp_port,
             relay_init,
             label,
             (
@@ -1872,7 +1841,7 @@ async fn serve_core<R, W>(
         for domain in &domains {
             let url = format!("wss://{}{} via {}", domain, ws_path, target);
             linfo!("[{}] DC{}{} -> {}", label, dc, m_tag, url);
-            match ws_connect_full_opts(&target, domain, ws_path, ws_timeout, None, None).await {
+            match ws_connect_full_opts(&target, domain, ws_path, ws_timeout, None, Some(true)).await {
                 Ok(ws) => {
                     all_redirects = false;
                     ws_opt = Some(ws);
@@ -2093,7 +2062,7 @@ pub async fn connect_direct_ws(
     let mut all_redirects = true;
 
     for dom in domains {
-        match ws_connect_full_opts(target, dom, ws_path, timeout, None, None).await {
+        match ws_connect_full_opts(target, dom, ws_path, timeout, None, Some(true)).await {
             Ok(ws) => return (Some(ws), ws_failed_redirect, false),
             Err(WsError::Handshake(h)) => {
                 STATS.ws_errors.fetch_add(1, Ordering::Relaxed);

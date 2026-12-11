@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Telegram WS Proxy</string>
+    <string name="app_name">Telegram WS Proxy Local</string>
     <string name="status_connecting">Подключение</string>
     <string name="status_connected">Подключено</string>
     <string name="status_disconnected">Отключено</string>
@@ -29,6 +29,8 @@
     <string name="experimental_mode">Экспериментальный режим</string>
     <string name="done">Готово</string>
     <string name="telegram_not_found">Telegram не найден!</string>
+    <string name="choose_telegram_client">Выберите клиент Telegram</string>
+    <string name="telegram_link_copied">Не удалось открыть Telegram. Ссылка на прокси скопирована.</string>
     <string name="event_log">Лог событий</string>
     <string name="clear">Очистить</string>
     <string name="null_logs_disabled">NULL - логи отключены</string>

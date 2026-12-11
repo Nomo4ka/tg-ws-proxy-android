@@ -1,5 +1,8 @@
 package com.amurcanov.tgwsproxy.ui
 
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -101,7 +104,14 @@ fun ConnectionTab(settingsStore: SettingsStore) {
         if (raw.isNotEmpty() && raw != "LOADING") raw else "00000000000000000000000000000000"
     }
     val bindIp = savedBindIp.trim().takeIf { it.isNotEmpty() } ?: "127.0.0.1"
-    val proxyUrl = "https://t.me/proxy?server=$bindIp&port=$port&secret=dd$secretForUrl"
+    val proxyUrl = Uri.Builder()
+        .scheme("https")
+        .authority("t.me")
+        .appendPath("proxy")
+        .appendQueryParameter("server", bindIp)
+        .appendQueryParameter("port", port.toString())
+        .appendQueryParameter("secret", "dd$secretForUrl")
+        .build()
     
     var applyMode by rememberSaveable { mutableStateOf("packages") }
 
@@ -246,7 +256,7 @@ fun ConnectionTab(settingsStore: SettingsStore) {
                                 if (applyMode == "packages") {
                                     applyToTelegramPackages(context, proxyUrl)
                                 } else {
-                                    openTelegram(context, proxyUrl)
+                                    openTelegram(context, proxyUrl.toString())
                                 }
                             },
                             enabled = isRunning,
@@ -293,9 +303,7 @@ fun ConnectionTab(settingsStore: SettingsStore) {
 
                         Surface(
                             onClick = {
-                                val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                cb.setPrimaryClip(android.content.ClipData.newPlainText("Proxy", proxyUrl))
-                                Toast.makeText(context, context.getString(R.string.copied), Toast.LENGTH_SHORT).show()
+                                copyProxyLink(context, proxyUrl, R.string.copied)
                             },
                             shape = RoundedCornerShape(24.dp),
                             color = MaterialTheme.colorScheme.surface,
@@ -311,7 +319,7 @@ fun ConnectionTab(settingsStore: SettingsStore) {
                                     .padding(horizontal = 16.dp)
                             ) {
                                 Text(
-                                    text = proxyUrl,
+                                    text = proxyUrl.toString(),
                                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
                                     maxLines = 1,
@@ -439,65 +447,38 @@ private fun ModeChip(
     }
 }
 
-private val telegramPackages = listOf(
-    "org.telegram.messenger",
-    "com.radolyn.ayugram",
-    "com.exteragram.messenger",
-    "org.telegram.plus",
-    "ir.ilmili.telegraph",
-    "org.telegram.BifToGram",
-    "tw.nekomimi.nekogram",
-    "xyz.nextalone.nagram",
-    "uz.unnarsx.cherrygram",
-    "org.telegram.mdgram",
-    "org.forkclient.messenger.beta",
-    "app.nicegram",
-    "top.qwq2333.nullgram",
-    "com.iMe.android",
-    "ru.dahl.messenger",
-    "com.scriptsaz.litegram",
-    "org.thunderdog.challegram"
-)
+private fun applyToTelegramPackages(context: Context, proxyUrl: Uri) {
+    val telegramUrl = Uri.Builder()
+        .scheme("tg")
+        .authority("proxy")
+        .encodedQuery(proxyUrl.encodedQuery)
+        .build()
+    val viewIntent = Intent(Intent.ACTION_VIEW, telegramUrl)
+    val packages = context.packageManager
+        .queryIntentActivities(viewIntent, PackageManager.MATCH_DEFAULT_ONLY)
+        .map { it.activityInfo.packageName }
+        .distinct()
 
-private fun applyToTelegramPackages(context: Context, url: String) {
-    val pm = context.packageManager
-    val availablePackages = telegramPackages.filter {
-        try {
-            pm.getPackageInfo(it, 0)
-            true
-        } catch (e: PackageManager.NameNotFoundException) {
-            false
+    val launchIntent = when (packages.size) {
+        0 -> {
+            copyProxyLink(context, proxyUrl, R.string.telegram_link_copied)
+            return
         }
+        1 -> viewIntent.setPackage(packages.single())
+        else -> Intent.createChooser(viewIntent, context.getString(R.string.choose_telegram_client))
     }
 
-    if (availablePackages.isEmpty()) {
-        Toast.makeText(context, "Клиенты не найдены", Toast.LENGTH_SHORT).show()
-        return
+    try {
+        context.startActivity(launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (_: ActivityNotFoundException) {
+        copyProxyLink(context, proxyUrl, R.string.telegram_link_copied)
+    } catch (_: SecurityException) {
+        copyProxyLink(context, proxyUrl, R.string.telegram_link_copied)
     }
+}
 
-    val targetedIntents = availablePackages.map { pkg ->
-        Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-            setPackage(pkg)
-        }
-    }
-
-    if (targetedIntents.size == 1) {
-        val intent = targetedIntents.first().apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        try {
-            context.startActivity(intent)
-        } catch (e: Exception) {
-            Toast.makeText(context, "Ошибка при открытии клиента", Toast.LENGTH_SHORT).show()
-        }
-    } else {
-        val chooserIntent = Intent.createChooser(targetedIntents.first(), "Выберите клиент")
-        chooserIntent.putExtra(Intent.EXTRA_INITIAL_INTENTS, targetedIntents.drop(1).toTypedArray())
-        chooserIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        try {
-            context.startActivity(chooserIntent)
-        } catch (e: Exception) {
-            Toast.makeText(context, "Ошибка при выборе клиента", Toast.LENGTH_SHORT).show()
-        }
-    }
+private fun copyProxyLink(context: Context, proxyUrl: Uri, messageId: Int) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    clipboard.setPrimaryClip(ClipData.newPlainText("Proxy", proxyUrl.toString()))
+    Toast.makeText(context, messageId, Toast.LENGTH_SHORT).show()
 }

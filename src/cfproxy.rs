@@ -1,5 +1,5 @@
 use crate::config::*;
-use crate::ws::{is_http_status_error, ws_connect_once, RawWebSocket, WsError};
+use crate::ws::{is_http_status_error, ws_connect_once_full, RawWebSocket, WsError};
 use crate::{ldebug, lerror, linfo, lwarn};
 use serde::Deserialize;
 use std::path::PathBuf;
@@ -575,6 +575,51 @@ fn new_timed_attempt_timeout(base: Duration, phase: Duration) -> Duration {
     eff
 }
 
+async fn connect_with_http_fallback<T, F, Fut>(
+    domain: &str,
+    force_http: bool,
+    mut connect: F,
+) -> Result<T, WsError>
+where
+    F: FnMut(bool) -> Fut,
+    Fut: std::future::Future<Output = Result<T, WsError>>,
+{
+    if force_http {
+        return connect(false).await;
+    }
+
+    match connect(true).await {
+        Err(WsError::Timeout) => {}
+        Err(WsError::Io(err)) if err.kind() == std::io::ErrorKind::TimedOut => {}
+        result => return result,
+    }
+
+    ldebug!(" CF {}: TLS timed out; retrying on port 80", domain);
+    connect(false).await
+}
+
+async fn cf_connect_once(
+    address: &str,
+    domain: &str,
+    path: &str,
+    timeout: Duration,
+) -> Result<RawWebSocket, WsError> {
+    let force_http = DISABLE_SECURE.load(std::sync::atomic::Ordering::Relaxed);
+    connect_with_http_fallback(domain, force_http, |secure| {
+        ws_connect_once_full(address, domain, path, timeout, None, secure)
+    })
+    .await
+}
+
+pub async fn cf_connect_worker(
+    domain: &str,
+    path: &str,
+    timeout: f64,
+) -> Result<RawWebSocket, WsError> {
+    let (ws, _, err) = cf_connect_domain(domain, path, timeout).await;
+    ws.ok_or_else(|| err.unwrap_or(WsError::Canceled))
+}
+
 pub async fn cf_connect_domain(
     domain: &str,
     path: &str,
@@ -589,7 +634,7 @@ pub async fn cf_connect_domain(
     }
 
     let host_timeout = new_timed_attempt_timeout(phase_timeout, phase_timeout);
-    match ws_connect_once(domain, domain, path, host_timeout).await {
+    match cf_connect_once(domain, domain, path, host_timeout).await {
         Ok(ws) => return (Some(ws), String::new(), None),
         Err(host_err) => {
             if is_http_status_error(&host_err, 429) {
@@ -602,7 +647,7 @@ pub async fn cf_connect_domain(
             }
             ldebug!(" CF DNS {} -> {}", domain, resolved_ip);
             let ip_timeout = new_timed_attempt_timeout(phase_timeout, phase_timeout);
-            match ws_connect_once(&resolved_ip, domain, path, ip_timeout).await {
+            match cf_connect_once(&resolved_ip, domain, path, ip_timeout).await {
                 Ok(ws) => (Some(ws), resolved_ip, None),
                 Err(e) => (None, resolved_ip, Some(e)),
             }
@@ -626,4 +671,56 @@ pub fn log_cf_conn_error(msg: &str, err: &WsError) {
 // активный домен set/save
 pub fn set_active_domain_and_save(_chosen: &str) {
     // Больше не используется для файлов. Балансер обновляется внутри proxy.rs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::future::ready;
+
+    #[tokio::test]
+    async fn tls_timeout_retries_over_http() {
+        let mut attempts = Vec::new();
+        let result = connect_with_http_fallback("example.test", false, |secure| {
+            attempts.push(secure);
+            ready(if secure { Err(WsError::Timeout) } else { Ok(80) })
+        })
+        .await;
+
+        assert_eq!(result.unwrap(), 80);
+        assert_eq!(attempts, [true, false]);
+    }
+
+    #[tokio::test]
+    async fn tls_success_stays_on_tls() {
+        let result = connect_with_http_fallback("example.test", false, |secure| {
+            assert!(secure);
+            ready(Ok(()))
+        })
+        .await;
+
+        assert!(result.is_ok());
+    }
+
+    #[tokio::test]
+    async fn tls_error_does_not_retry_over_http() {
+        let result = connect_with_http_fallback("example.test", false, |secure| {
+            assert!(secure);
+            ready(Err::<(), _>(WsError::Other("invalid response".into())))
+        })
+        .await;
+
+        assert!(matches!(result, Err(WsError::Other(_))));
+    }
+
+    #[tokio::test]
+    async fn forced_http_skips_tls() {
+        let result = connect_with_http_fallback("example.test", true, |secure| {
+            assert!(!secure);
+            ready(Err::<(), _>(WsError::Timeout))
+        })
+        .await;
+
+        assert!(matches!(result, Err(WsError::Timeout)));
+    }
 }
