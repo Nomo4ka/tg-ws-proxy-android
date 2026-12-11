@@ -4,15 +4,26 @@ on:
   push:
     tags:
       - 'v*-local'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing version tag to rebuild
+        required: true
+        type: string
 
 permissions: {}
 
+defaults:
+  run:
+    shell: bash
+
 concurrency:
-  group: android-release-${{ github.ref }}
+  group: android-release-${{ inputs.release_tag || github.ref_name }}
   cancel-in-progress: false
 
 env:
   BUILD_TOOLS_VERSION: '36.0.0'
+  RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
 
 jobs:
   build:
@@ -26,19 +37,20 @@ jobs:
     steps:
       - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
         with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           fetch-depth: 0
           persist-credentials: false
 
       - name: Check release version
         id: version
         run: |
-          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-local$ ]]
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-local$ ]]
           name=$(sed -nE 's/^[[:space:]]*versionName = "([^"]+)"$/\1/p' app/build.gradle.kts)
           code=$(sed -nE 's/^[[:space:]]*versionCode = ([0-9]+)$/\1/p' app/build.gradle.kts)
-          [[ "$name" == "${GITHUB_REF_NAME#v}" && "$code" =~ ^[1-9][0-9]*$ ]]
+          [[ "$name" == "${RELEASE_TAG#v}" && "$code" =~ ^[1-9][0-9]*$ ]]
           (( code > 123 ))
 
-          previous_tag=$(git describe --tags --match 'v*-local' --exclude "$GITHUB_REF_NAME" --abbrev=0)
+          previous_tag=$(git describe --tags --match 'v*-local' --exclude "$RELEASE_TAG" --abbrev=0)
           previous_code=$(git show "$previous_tag:app/build.gradle.kts" |
             sed -nE 's/^[[:space:]]*versionCode = ([0-9]+)$/\1/p')
           [[ "$previous_code" =~ ^[1-9][0-9]*$ ]]
@@ -52,6 +64,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
 
       - name: Install Android SDK and NDK
         env:
@@ -106,8 +120,14 @@ jobs:
         with:
           name: unsigned-android-apk
 
-      - name: Prepare Android signing tools
-        run: sdkmanager --install "build-tools;$BUILD_TOOLS_VERSION"
+      - uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6.0.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: build-tools;36.0.0
 
       - name: Sign and validate APK
         id: apk
@@ -118,7 +138,7 @@ jobs:
         run: |
           : "${ANDROID_KEYSTORE_BASE64:?Missing Android signing keystore secret}"
           : "${ANDROID_KEYSTORE_PASSWORD:?Missing Android signing password secret}"
-          version=${GITHUB_REF_NAME#v}
+          version=${RELEASE_TAG#v}
           apk="tg-ws-proxy-local-${version%-local}-universal.apk"
           tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION"
           unsigned=app-universal-release-unsigned.apk
@@ -155,15 +175,15 @@ jobs:
           APK_FILE: ${{ steps.apk.outputs.file }}
         run: |
           [[ "$(gh repo view "$GITHUB_REPOSITORY" --json isPrivate --jq '.isPrivate')" == false ]]
-          if state=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft'); then
+          if state=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft'); then
             if [[ "$state" == true ]]; then
-              gh release upload "$GITHUB_REF_NAME" "$APK_FILE" "$APK_FILE.sha256" --clobber --repo "$GITHUB_REPOSITORY"
-              gh release edit "$GITHUB_REF_NAME" --draft=false --latest --repo "$GITHUB_REPOSITORY"
+              gh release upload "$RELEASE_TAG" "$APK_FILE" "$APK_FILE.sha256" --clobber --repo "$GITHUB_REPOSITORY"
+              gh release edit "$RELEASE_TAG" --draft=false --latest --repo "$GITHUB_REPOSITORY"
             else
               echo '::error::This release is already published.'
               exit 1
             fi
           else
-            gh release create "$GITHUB_REF_NAME" "$APK_FILE" "$APK_FILE.sha256" --verify-tag \
-              --title "Telegram WS Proxy Android ${GITHUB_REF_NAME#v}" --generate-notes --latest --repo "$GITHUB_REPOSITORY"
+            gh release create "$RELEASE_TAG" "$APK_FILE" "$APK_FILE.sha256" --verify-tag \
+              --title "Telegram WS Proxy Android ${RELEASE_TAG#v}" --generate-notes --latest --repo "$GITHUB_REPOSITORY"
           fi
