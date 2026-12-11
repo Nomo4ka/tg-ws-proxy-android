@@ -87,6 +87,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amurcanov.tgwsproxy.BuildConfig
 import com.amurcanov.tgwsproxy.LogEntry
 import com.amurcanov.tgwsproxy.LogManager
+import com.amurcanov.tgwsproxy.PROJECT_GITHUB_URL
 import com.amurcanov.tgwsproxy.R
 import com.amurcanov.tgwsproxy.SettingsStore
 import com.amurcanov.tgwsproxy.UPDATE_DIALOG_ACTION_POSTPONED
@@ -99,8 +100,6 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlinx.coroutines.launch
 
-private const val AndroidForkRepoUrl = "https://github.com/amurcanov/tg-ws-proxy-android"
-private const val AndroidForkIssuesUrl = "https://github.com/amurcanov/tg-ws-proxy-android/issues"
 private const val DeveloperProfileUrl = "https://github.com/amurcanov"
 private const val OriginalProjectUrl = "https://github.com/Flowseal/tg-ws-proxy"
 private const val ProxyReferenceUrl = "https://github.com/Flowseal/tg-ws-proxy/issues/389"
@@ -228,7 +227,7 @@ fun InfoTab(settingsStore: SettingsStore) {
                     title = stringResource(R.string.raise_issue),
                     subtitle = stringResource(R.string.open_github_issue),
                     modifier = Modifier.weight(1f),
-                    onClick = { openUrlInBrowser(context, AndroidForkIssuesUrl) },
+                    onClick = { openUrlInBrowser(context, "$PROJECT_GITHUB_URL/issues") },
                     icon = {
                         Icon(
                             painter = painterResource(id = R.drawable.ic_github),
@@ -281,7 +280,7 @@ fun InfoTab(settingsStore: SettingsStore) {
                     isCheckingUpdates = true
                     scope.launch {
                         val checkedAt = System.currentTimeMillis()
-                        val release = fetchLatestReleaseInfo(currentVersion)
+                        val release = fetchLatestReleaseInfo()
                         settingsStore.saveUpdateState(
                             lastCheckAt = checkedAt,
                             latestVersion = release?.versionTag ?: "",
@@ -353,7 +352,7 @@ fun InfoTab(settingsStore: SettingsStore) {
             ProjectLinkRow(
                 title = stringResource(R.string.android_fork_repo),
                 subtitle = stringResource(R.string.android_fork_repo_subtitle),
-                onClick = { openUrlInBrowser(context, AndroidForkRepoUrl) },
+                onClick = { openUrlInBrowser(context, PROJECT_GITHUB_URL) },
                 icon = {
                     Icon(
                         painter = painterResource(id = R.drawable.ic_github),

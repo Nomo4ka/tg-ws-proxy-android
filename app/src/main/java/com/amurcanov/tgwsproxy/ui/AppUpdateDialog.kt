@@ -29,7 +29,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.amurcanov.tgwsproxy.AppReleaseInfo
-import com.amurcanov.tgwsproxy.RemoteVersionSource
 
 @Composable
 fun AppUpdateDialog(
@@ -37,13 +36,8 @@ fun AppUpdateDialog(
     onPostpone: () -> Unit,
     onUpdate: () -> Unit
 ) {
-    val isTagOnly = release.source == RemoteVersionSource.Tag
-    val title = if (isTagOnly) stringResource(com.amurcanov.tgwsproxy.R.string.update_new_tag_title) else stringResource(com.amurcanov.tgwsproxy.R.string.update_available_title)
-    val description = if (isTagOnly) {
-        stringResource(com.amurcanov.tgwsproxy.R.string.update_new_tag_description, release.versionTag)
-    } else {
-        stringResource(com.amurcanov.tgwsproxy.R.string.update_available_description, release.versionTag)
-    }
+    val title = stringResource(com.amurcanov.tgwsproxy.R.string.update_available_title)
+    val description = stringResource(com.amurcanov.tgwsproxy.R.string.update_available_description, release.versionTag)
     val actionLabel = stringResource(com.amurcanov.tgwsproxy.R.string.update_action)
 
     Dialog(

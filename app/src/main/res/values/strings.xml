@@ -99,9 +99,7 @@
     <string name="close">Close</string>
     <string name="donate_android_author">You can donate to the author of this Android app here</string>
     <string name="donate_original_author">You can donate to the author of the original idea here</string>
-    <string name="update_new_tag_title">New tag found</string>
     <string name="update_available_title">Update available</string>
-    <string name="update_new_tag_description">GitHub has a newer tag %1$s. It looks like the published release has not caught up yet.</string>
     <string name="update_available_description">A new app version %1$s is out. You can open the release page and update manually.</string>
     <string name="update_action">Update</string>
     <string name="later">Later</string>

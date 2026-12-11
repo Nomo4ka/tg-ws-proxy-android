@@ -1,0 +1,169 @@
+name: Publish Android release
+
+on:
+  push:
+    tags:
+      - 'v*-local'
+
+permissions: {}
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  BUILD_TOOLS_VERSION: '36.0.0'
+
+jobs:
+  build:
+    if: github.repository == 'Nomo4ka/tg-ws-proxy-android'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      version_code: ${{ steps.version.outputs.code }}
+    steps:
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check release version
+        id: version
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-local$ ]]
+          name=$(sed -nE 's/^[[:space:]]*versionName = "([^"]+)"$/\1/p' app/build.gradle.kts)
+          code=$(sed -nE 's/^[[:space:]]*versionCode = ([0-9]+)$/\1/p' app/build.gradle.kts)
+          [[ "$name" == "${GITHUB_REF_NAME#v}" && "$code" =~ ^[1-9][0-9]*$ ]]
+          (( code > 123 ))
+
+          previous_tag=$(git describe --tags --match 'v*-local' --exclude "$GITHUB_REF_NAME" --abbrev=0)
+          previous_code=$(git show "$previous_tag:app/build.gradle.kts" |
+            sed -nE 's/^[[:space:]]*versionCode = ([0-9]+)$/\1/p')
+          [[ "$previous_code" =~ ^[1-9][0-9]*$ ]]
+          if (( code <= previous_code )); then
+            echo '::error::Increase versionCode above the previous release before pushing a release tag.'
+            exit 1
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6.0.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Android SDK and NDK
+        env:
+          NDK_VERSION: '28.2.13676358'
+        run: |
+          sdkmanager --install 'platforms;android-35' "build-tools;$BUILD_TOOLS_VERSION" "ndk;$NDK_VERSION"
+          echo "NDK_BIN=$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_ENV"
+
+      - name: Test and build Rust libraries for Android 5.0 and later
+        env:
+          RUST_TOOLCHAIN: '1.96.0'
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup target add --toolchain "$RUST_TOOLCHAIN" aarch64-linux-android armv7-linux-androideabi
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/target"
+          cargo "+$RUST_TOOLCHAIN" test --locked
+          test -z "$(git ls-files app/src/main/jniLibs)"
+
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_BIN/aarch64-linux-android21-clang"
+          export CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER="$NDK_BIN/armv7a-linux-androideabi21-clang"
+          export CC_aarch64_linux_android="$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"
+          export CC_armv7_linux_androideabi="$CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER"
+          export AR_aarch64_linux_android="$NDK_BIN/llvm-ar"
+          export AR_armv7_linux_androideabi="$NDK_BIN/llvm-ar"
+          cargo "+$RUST_TOOLCHAIN" build --locked --release --target aarch64-linux-android --target armv7-linux-androideabi
+
+          install -Dm644 "$CARGO_TARGET_DIR/aarch64-linux-android/release/libtgwsproxy.so" \
+            app/src/main/jniLibs/arm64-v8a/libtgwsproxy.so
+          install -Dm644 "$CARGO_TARGET_DIR/armv7-linux-androideabi/release/libtgwsproxy.so" \
+            app/src/main/jniLibs/armeabi-v7a/libtgwsproxy.so
+
+      - name: Build universal APK
+        run: |
+          java -classpath gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain \
+            --no-daemon :app:assembleUniversalRelease
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: unsigned-android-apk
+          path: app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: unsigned-android-apk
+
+      - name: Prepare Android signing tools
+        run: sdkmanager --install "build-tools;$BUILD_TOOLS_VERSION"
+
+      - name: Sign and validate APK
+        id: apk
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          VERSION_CODE: ${{ needs.build.outputs.version_code }}
+        run: |
+          : "${ANDROID_KEYSTORE_BASE64:?Missing Android signing keystore secret}"
+          : "${ANDROID_KEYSTORE_PASSWORD:?Missing Android signing password secret}"
+          version=${GITHUB_REF_NAME#v}
+          apk="tg-ws-proxy-local-${version%-local}-universal.apk"
+          tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION"
+          unsigned=app-universal-release-unsigned.apk
+          aligned="$RUNNER_TEMP/aligned.apk"
+          key=$(mktemp "$RUNNER_TEMP/signing-XXXXXX.p12")
+          trap 'rm -f -- "$key" "$aligned"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$key"
+
+          "$tools/zipalign" -P 16 -f 4 "$unsigned" "$aligned"
+          "$tools/apksigner" sign --ks "$key" --ks-type PKCS12 --ks-key-alias tgws-local \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD --v4-signing-enabled false --out "$apk" "$aligned"
+          "$tools/zipalign" -P 16 -c 4 "$apk"
+          cert=$("$tools/apksigner" verify --print-certs "$apk" |
+            sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([[:xdigit:]]+)$/\1/p')
+          if [[ "$cert" != '6aa073fe40ccfbe638ead7afc7e48fe575ec96e30a3a46e36aac9e7cdda3f4c4' ]]; then
+            echo '::error::The APK was not signed by the same certificate as 1.2.3-local.'
+            exit 1
+          fi
+
+          badging=$("$tools/aapt" dump badging "$apk")
+          grep -F "package: name='com.amurcanov.tgwsproxy.local' versionCode='$VERSION_CODE' versionName='$version'" <<< "$badging"
+          grep -Fx "sdkVersion:'21'" <<< "$badging"
+          entries=$(unzip -Z1 "$apk")
+          for abi in arm64-v8a armeabi-v7a; do
+            grep -Fx "lib/$abi/libtgwsproxy.so" <<< "$entries"
+            grep -Fx "lib/$abi/libjnidispatch.so" <<< "$entries"
+          done
+          sha256sum "$apk" > "$apk.sha256"
+          echo "file=$apk" >> "$GITHUB_OUTPUT"
+
+      - name: Publish APK and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APK_FILE: ${{ steps.apk.outputs.file }}
+        run: |
+          [[ "$(gh repo view "$GITHUB_REPOSITORY" --json isPrivate --jq '.isPrivate')" == false ]]
+          if state=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft'); then
+            if [[ "$state" == true ]]; then
+              gh release upload "$GITHUB_REF_NAME" "$APK_FILE" "$APK_FILE.sha256" --clobber --repo "$GITHUB_REPOSITORY"
+              gh release edit "$GITHUB_REF_NAME" --draft=false --latest --repo "$GITHUB_REPOSITORY"
+            else
+              echo '::error::This release is already published.'
+              exit 1
+            fi
+          else
+            gh release create "$GITHUB_REF_NAME" "$APK_FILE" "$APK_FILE.sha256" --verify-tag \
+              --title "Telegram WS Proxy Android ${GITHUB_REF_NAME#v}" --generate-notes --latest --repo "$GITHUB_REPOSITORY"
+          fi

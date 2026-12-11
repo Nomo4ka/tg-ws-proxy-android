@@ -99,9 +99,7 @@
     <string name="close">Закрыть</string>
     <string name="donate_android_author">Задонатить автору данного андроид приложения вы можете тут</string>
     <string name="donate_original_author">Задонатить автору оригинальной идеи вы можете тут</string>
-    <string name="update_new_tag_title">Найден новый tag</string>
     <string name="update_available_title">Доступно обновление</string>
-    <string name="update_new_tag_description">На GitHub обнаружен более новый tag %1$s. Похоже, опубликованный release ещё не догнал его.</string>
     <string name="update_available_description">Вышла новая версия приложения %1$s. Можно открыть страницу релиза и обновиться вручную.</string>
     <string name="update_action">Обновить</string>
     <string name="later">Позже</string>

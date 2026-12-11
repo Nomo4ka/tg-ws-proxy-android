@@ -216,7 +216,7 @@ fun MainContent(settingsStore: SettingsStore) {
         if (!isActive) return@LaunchedEffect
 
         val checkedAt = System.currentTimeMillis()
-        val release = fetchLatestReleaseInfo(currentVersion)
+        val release = fetchLatestReleaseInfo()
         settingsStore.saveUpdateState(
             lastCheckAt = checkedAt,
             latestVersion = release?.versionTag ?: "",
