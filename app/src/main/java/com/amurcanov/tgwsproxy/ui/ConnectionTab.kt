@@ -1,5 +1,6 @@
 package com.amurcanov.tgwsproxy.ui
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -7,7 +8,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.os.PersistableBundle
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
@@ -50,6 +55,8 @@ import kotlinx.coroutines.launch
 fun ConnectionTab(settingsStore: SettingsStore) {
     val context = LocalContext.current
     val isRunning by ProxyService.isRunning.collectAsStateWithLifecycle()
+    val endpoint by ProxyService.endpoint.collectAsStateWithLifecycle()
+    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     val isVerifiedRunning by ProxyService.isVerifiedRunning.collectAsStateWithLifecycle()
 
     val isReady by settingsStore.isReady.collectAsStateWithLifecycle(initialValue = false)
@@ -64,7 +71,11 @@ fun ConnectionTab(settingsStore: SettingsStore) {
     val scope = rememberCoroutineScope()
     val currentVersion = remember { "v${BuildConfig.VERSION_NAME.removePrefix("v")}" }
 
-    if (!isReady || savedSecretKey == "LOADING") {
+    LaunchedEffect(settingsStore) {
+        settingsStore.ensureSecretKey()
+    }
+
+    if (!isReady || !savedSecretKey.matches(Regex("[0-9a-fA-F]{32}"))) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(
                 color = MaterialTheme.colorScheme.primary,
@@ -73,16 +84,6 @@ fun ConnectionTab(settingsStore: SettingsStore) {
             )
         }
         return
-    }
-
-    // Auto-generate secret if empty
-    LaunchedEffect(savedSecretKey) {
-        if (savedSecretKey == "") {
-            val bytes = ByteArray(16)
-            java.security.SecureRandom().nextBytes(bytes)
-            val generated = bytes.joinToString("") { "%02x".format(it) }
-            scope.launch { settingsStore.saveSecretKey(generated) }
-        }
     }
 
     var isStarting by remember { mutableStateOf(false) }
@@ -98,12 +99,9 @@ fun ConnectionTab(settingsStore: SettingsStore) {
         }
     }
 
-    val port = savedPort.toIntOrNull() ?: 1443
-    val secretForUrl = remember(savedSecretKey) {
-        val raw = savedSecretKey.trim()
-        if (raw.isNotEmpty() && raw != "LOADING") raw else "00000000000000000000000000000000"
-    }
-    val bindIp = savedBindIp.trim().takeIf { it.isNotEmpty() } ?: "127.0.0.1"
+    val port = endpoint?.port ?: savedPort.toIntOrNull() ?: 1443
+    val secretForUrl = endpoint?.secret ?: savedSecretKey
+    val bindIp = (endpoint?.host ?: savedBindIp).trim().ifEmpty { "127.0.0.1" }
     val proxyUrl = Uri.Builder()
         .scheme("https")
         .authority("t.me")
@@ -125,6 +123,14 @@ fun ConnectionTab(settingsStore: SettingsStore) {
                 )
                 if (!started) {
                     isStarting = false
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    val preferences = context.getSharedPreferences("permissions", Context.MODE_PRIVATE)
+                    if (!preferences.getBoolean("notificationsRequested", false)) {
+                        preferences.edit().putBoolean("notificationsRequested", true).apply()
+                        notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
                 }
             }
         }
@@ -297,7 +303,7 @@ fun ConnectionTab(settingsStore: SettingsStore) {
                         ProxyStatusPanel(
                             cfEnabled = savedCfEnabled,
                             poolSize = savedPoolSize,
-                            port = savedPort,
+                            port = port.toString(),
                             version = currentVersion
                         )
 
@@ -479,6 +485,12 @@ private fun applyToTelegramPackages(context: Context, proxyUrl: Uri) {
 
 private fun copyProxyLink(context: Context, proxyUrl: Uri, messageId: Int) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    clipboard.setPrimaryClip(ClipData.newPlainText("Proxy", proxyUrl.toString()))
+    val clip = ClipData.newPlainText("Proxy", proxyUrl.toString())
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        clip.description.extras = PersistableBundle().apply {
+            putBoolean("android.content.extra.IS_SENSITIVE", true)
+        }
+    }
+    clipboard.setPrimaryClip(clip)
     Toast.makeText(context, messageId, Toast.LENGTH_SHORT).show()
 }

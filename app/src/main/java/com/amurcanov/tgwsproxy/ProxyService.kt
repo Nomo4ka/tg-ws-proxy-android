@@ -43,6 +43,8 @@ class ProxyService : Service() {
     private var lastCfDomain: String = ""
     private var lastSecretKey: String = ""
 
+    class Endpoint(val host: String, val port: Int, val secret: String)
+
     companion object {
         const val ACTION_START = "com.amurcanov.tgwsproxy.START"
         const val ACTION_STOP = "com.amurcanov.tgwsproxy.STOP"
@@ -71,6 +73,8 @@ class ProxyService : Service() {
 
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning
+        private val _endpoint = MutableStateFlow<Endpoint?>(null)
+        val endpoint: StateFlow<Endpoint?> = _endpoint
         private val _isVerifiedRunning = MutableStateFlow(false)
         val isVerifiedRunning: StateFlow<Boolean> = _isVerifiedRunning
     }
@@ -133,7 +137,7 @@ class ProxyService : Service() {
     private fun startProxy(bindIp: String, port: Int, ips: String, poolSize: Int = 4,
                            cfEnabled: Boolean = true, cfPriority: Boolean = true,
                            cfDomain: String = "", secretKey: String = "") {
-        if (_isRunning.value || stopInProgress) return
+        if (_isRunning.value || stopInProgress || statsJob?.isActive == true) return
         _isVerifiedRunning.value = false
 
         // Save params for restart
@@ -163,7 +167,7 @@ class ProxyService : Service() {
         acquireWakeLock()
         stopInProgress = false
         
-        // Start Go proxy in a separate thread with error handling
+        // Start the native listener off the main thread.
         Thread({
             val canObtainPort = isPortAvailable(bindIp, port)
             if (!canObtainPort) {
@@ -184,6 +188,7 @@ class ProxyService : Service() {
                 if (result == 0) {
                     serviceScope.launch {
                         if (!stopInProgress) {
+                            _endpoint.value = Endpoint(bindIp, port, secretKey)
                             updateRunningState(true)
                             _isVerifiedRunning.value = true
                             updateNotification(getString(R.string.notification_running), force = true)
@@ -211,7 +216,6 @@ class ProxyService : Service() {
             start()
         }
 
-                    // Don't stop — it might start slightly later; let the user decide
         // Stats updater. Notification updates are throttled so the system keeps
         // a stable foreground entry instead of constantly reordering it.
         statsJob = serviceScope.launch {
@@ -435,6 +439,7 @@ class ProxyService : Service() {
     private fun updateRunningState(isRunning: Boolean) {
         _isRunning.value = isRunning
         if (!isRunning) {
+            _endpoint.value = null
             _isVerifiedRunning.value = false
         }
         ProxyTileService.requestSync(this)

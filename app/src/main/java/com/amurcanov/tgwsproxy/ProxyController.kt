@@ -16,7 +16,7 @@ object ProxyController {
         settingsStore.migrateLegacyDefaults()
         val portText = settingsStore.port.first()
         val port = portText.toIntOrNull()
-        if (port == null) {
+        if (port == null || port !in 1..65535) {
             if (showInvalidPortToast) {
                 Toast.makeText(context, context.getString(R.string.invalid_port), Toast.LENGTH_SHORT).show()
             }
@@ -31,7 +31,7 @@ object ProxyController {
         val cfEnabled = settingsStore.cfproxyEnabled.first()
         val customCfDomainEnabled = settingsStore.customCfDomainEnabled.first()
         val customCfDomain = settingsStore.customCfDomain.first().trim()
-        val secretKey = ensureSecretKey(settingsStore)
+        val secretKey = settingsStore.ensureSecretKey()
 
         val parsedIps = buildList {
             if (!isDcAuto) {
@@ -83,17 +83,6 @@ object ProxyController {
         ProxyTileService.requestSync(context)
     }
 
-    private suspend fun ensureSecretKey(settingsStore: SettingsStore): String {
-        val current = settingsStore.secretKey.first().trim()
-        if (isValidSecret(current)) {
-            return current
-        }
-
-        val generated = generateRandomSecret()
-        settingsStore.saveSecretKey(generated)
-        return generated
-    }
-
     private fun MutableList<String>.appendDc(dc: Int, value: String) {
         val ip = value.trim()
         if (ip.isNotBlank()) {
@@ -101,13 +90,4 @@ object ProxyController {
         }
     }
 
-    private fun generateRandomSecret(): String {
-        val bytes = ByteArray(16)
-        java.security.SecureRandom().nextBytes(bytes)
-        return bytes.joinToString("") { "%02x".format(it) }
-    }
-
-    private fun isValidSecret(value: String): Boolean {
-        return value.length == 32 && value.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }
-    }
 }

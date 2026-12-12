@@ -41,12 +41,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private fun generateRandomSecret(): String {
-    val bytes = ByteArray(16)
-    java.security.SecureRandom().nextBytes(bytes)
-    return bytes.joinToString("") { "%02x".format(it) }
-}
-
 fun openTelegram(context: Context, url: String) {
     try {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
@@ -125,16 +119,8 @@ fun SettingsTab(settingsStore: SettingsStore) {
     var cfEnabled by rememberSaveable(savedCfEnabled) { mutableStateOf(savedCfEnabled) }
     var customCfDomainEnabled by rememberSaveable(savedCustomDomainEnabled) { mutableStateOf(savedCustomDomainEnabled) }
     var customCfDomain by rememberSaveable(savedCustomDomain) { mutableStateOf(savedCustomDomain) }
-    var secretKeyText by remember(savedSecretKey) { mutableStateOf(if (savedSecretKey == "LOADING") "" else savedSecretKey) }
-
-    LaunchedEffect(savedSecretKey) {
-        if (savedSecretKey == "") {
-            val generated = generateRandomSecret()
-            secretKeyText = generated
-            settingsStore.saveSecretKey(generated)
-        } else if (savedSecretKey != "LOADING") {
-            secretKeyText = savedSecretKey
-        }
+    LaunchedEffect(settingsStore) {
+        settingsStore.ensureSecretKey()
     }
 
     var saveJob by remember { mutableStateOf<Job?>(null) }
@@ -147,7 +133,7 @@ fun SettingsTab(settingsStore: SettingsStore) {
                 isDcAuto, dc1Text, dc2Text, dc3Text, dc4Text, dc5Text, dc203Text,
                 dc1mText, dc2mText, dc3mText, dc4mText, dc5mText, dc203mText,
                 experimentalMode, bindIpText, portText, selectedPoolSize,
-                cfEnabled, customCfDomainEnabled, customCfDomain, secretKeyText
+                cfEnabled, customCfDomainEnabled, customCfDomain
             )
         }
     }
@@ -348,7 +334,7 @@ fun SettingsTab(settingsStore: SettingsStore) {
                     )
                 }
                 OutlinedTextField(
-                    value = secretKeyText,
+                    value = savedSecretKey.takeUnless { it == "LOADING" }.orEmpty(),
                     onValueChange = {},
                     readOnly = true,
                     singleLine = true,
@@ -358,10 +344,7 @@ fun SettingsTab(settingsStore: SettingsStore) {
                     trailingIcon = {
                         IconButton(
                             onClick = {
-                                val newKey = generateRandomSecret()
-                                secretKeyText = newKey
-                                scope.launch { settingsStore.saveSecretKey(newKey) }
-                                scheduleSave()
+                                scope.launch { settingsStore.ensureSecretKey(regenerate = true) }
                             },
                             enabled = !isRunning
                         ) {

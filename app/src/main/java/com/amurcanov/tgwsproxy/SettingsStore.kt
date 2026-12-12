@@ -106,8 +106,18 @@ class SettingsStore(private val context: Context) {
     val updateDialogLastAction: Flow<String> = context.dataStore.data.map { it[Keys.UPDATE_DIALOG_LAST_ACTION] ?: "" }
     val updateDialogLastActionAt: Flow<Long> = context.dataStore.data.map { it[Keys.UPDATE_DIALOG_LAST_ACTION_AT] ?: 0L }
 
-    suspend fun saveSecretKey(key: String) {
-        context.dataStore.edit { it[Keys.SECRET_KEY] = key }
+    suspend fun ensureSecretKey(regenerate: Boolean = false): String {
+        val settings = context.dataStore.edit { prefs ->
+            val current = prefs[Keys.SECRET_KEY].orEmpty().trim()
+            prefs[Keys.SECRET_KEY] = if (!regenerate && current.matches(Regex("[0-9a-fA-F]{32}"))) {
+                current
+            } else {
+                val bytes = ByteArray(16)
+                java.security.SecureRandom().nextBytes(bytes)
+                bytes.joinToString("") { "%02x".format(it) }
+            }
+        }
+        return checkNotNull(settings[Keys.SECRET_KEY])
     }
 
     suspend fun saveThemeMode(mode: String) {
@@ -191,7 +201,7 @@ class SettingsStore(private val context: Context) {
     suspend fun saveAll(isDcAuto: Boolean, dc1: String, dc2: String, dc3: String, dc4: String, dc5: String, dc203: String,
                         dc1m: String, dc2m: String, dc3m: String, dc4m: String, dc5m: String, dc203m: String,
                         isExperimental: Boolean, bindIp: String, port: String, poolSize: Int,
-                        cfproxyEnabled: Boolean, customCfDomainEnabled: Boolean, customCfDomain: String, secretKey: String) {
+                        cfproxyEnabled: Boolean, customCfDomainEnabled: Boolean, customCfDomain: String) {
         context.dataStore.edit {
             it[Keys.IS_DC_AUTO] = isDcAuto
             it[Keys.DC1] = dc1
@@ -213,7 +223,6 @@ class SettingsStore(private val context: Context) {
             it[Keys.CFPROXY_ENABLED] = cfproxyEnabled
             it[Keys.CUSTOM_CF_DOMAIN_ENABLED] = customCfDomainEnabled
             it[Keys.CUSTOM_CF_DOMAIN] = customCfDomain
-            it[Keys.SECRET_KEY] = secretKey
         }
     }
 }
