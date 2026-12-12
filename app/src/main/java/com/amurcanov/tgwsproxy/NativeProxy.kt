@@ -11,6 +11,7 @@ interface ProxyLibrary : Library {
 
     fun StartProxy(host: String, port: Int, dcIps: String, secret: String, verbose: Int): Int
     fun StopProxy(): Int
+    fun ListenerActive(): Int
     fun SetPoolSize(size: Int)
     fun SetBufferSizeKb(kb: Int)
     fun SetCfProxyCacheDir(cacheDir: String)
@@ -26,6 +27,12 @@ interface ProxyLibrary : Library {
 }
 
 object NativeProxy {
+    fun listenerActive(): Boolean? = when (ProxyLibrary.INSTANCE.ListenerActive()) {
+        0 -> false
+        1 -> true
+        else -> null
+    }
+
     fun startProxy(host: String, port: Int, dcIps: String, secret: String, verbose: Int): Int {
         return ProxyLibrary.INSTANCE.StartProxy(host, port, dcIps, secret, verbose)
     }

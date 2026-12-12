@@ -1,9 +1,5 @@
 package com.amurcanov.tgwsproxy.ui
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
@@ -23,7 +19,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -38,7 +33,10 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LogsTab(settingsStore: SettingsStore) {
-    val context = LocalContext.current
+    var reportPreview by remember { mutableStateOf<String?>(null) }
+    reportPreview?.let { text ->
+        ReportPreview(text, onClose = { reportPreview = null })
+    }
     val scope = rememberCoroutineScope()
     val currentLogs by LogManager.logs.collectAsStateWithLifecycle()
 
@@ -98,14 +96,10 @@ fun LogsTab(settingsStore: SettingsStore) {
                 IconButton(onClick = { LogManager.clearLogs() }) {
                     Icon(Icons.Default.Delete, contentDescription = stringResource(com.amurcanov.tgwsproxy.R.string.clear), tint = MaterialTheme.colorScheme.primary)
                 }
-                IconButton(onClick = {
-                    val text = filteredLogs.joinToString("\n") { "${it.message} (x${it.count})" }
-                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    val clip = ClipData.newPlainText("TgWsProxy Logs", text)
-                    clipboard.setPrimaryClip(clip)
-                    Toast.makeText(context, context.getString(com.amurcanov.tgwsproxy.R.string.copied), Toast.LENGTH_SHORT).show()
+                IconButton(enabled = !savedNull && filteredLogs.isNotEmpty(), onClick = {
+                    reportPreview = safeLogSummary(filteredLogs, errorsOnly = false)
                 }) {
-                    Icon(Icons.Default.ContentCopy, contentDescription = stringResource(com.amurcanov.tgwsproxy.R.string.copy), tint = MaterialTheme.colorScheme.primary)
+                    Icon(Icons.Default.ContentCopy, contentDescription = stringResource(com.amurcanov.tgwsproxy.R.string.report_logs_action))
                 }
             }
         }

@@ -118,7 +118,9 @@ class MainActivity : ComponentActivity() {
                     )
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
-                        AppBackdrop(modifier = Modifier.matchParentSize())
+                        if (themeMode == "amoled") {
+                            Box(Modifier.matchParentSize().background(Color.Black))
+                        } else AppBackdrop(modifier = Modifier.matchParentSize())
 
                         Surface(
                             modifier = Modifier.fillMaxSize(),
@@ -171,6 +173,14 @@ fun MainContent(settingsStore: SettingsStore) {
     val currentVersion = remember { "v${BuildConfig.VERSION_NAME.removePrefix("v")}" }
     val currentUpdatePostponeUntil by rememberUpdatedState(updatePostponeUntil)
     val currentUpdatePostponeVersion by rememberUpdatedState(updatePostponeVersion)
+    val serviceStatus by ProxyService.status.collectAsStateWithLifecycle()
+    var offerRestore by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (ProxyService.consumeInterruptedSession(context)) offerRestore = true
+    }
+    LaunchedEffect(serviceStatus) {
+        if (serviceStatus != ProxyStatus.Idle) offerRestore = false
+    }
     val navItems = listOf(
         NavItem(stringResource(R.string.nav_proxy), Icons.Default.PowerSettingsNew),
         NavItem(stringResource(R.string.settings), Icons.Default.Settings),
@@ -277,7 +287,7 @@ fun MainContent(settingsStore: SettingsStore) {
                     0 -> ConnectionTab(settingsStore)
                     1 -> SettingsTab(settingsStore)
                     2 -> LogsTab(settingsStore)
-                    3 -> InfoTab(settingsStore)
+                    3 -> InfoTab(settingsStore) { pendingRelease = it }
                 }
             }
 
@@ -296,7 +306,25 @@ fun MainContent(settingsStore: SettingsStore) {
         }
     }
 
-    pendingRelease?.let { release ->
+    if (offerRestore && serviceStatus == ProxyStatus.Idle) {
+        AlertDialog(
+            onDismissRequest = { offerRestore = false },
+            title = { Text(stringResource(R.string.session_restore)) },
+            text = { Text(stringResource(R.string.session_interrupted)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    offerRestore = false
+                    scope.launch {
+                        if (ProxyService.status.value == ProxyStatus.Idle)
+                            ProxyController.startFromSavedSettings(context, showInvalidPortToast = true)
+                    }
+                }) { Text(stringResource(R.string.proxy_start)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { offerRestore = false }) { Text(stringResource(android.R.string.cancel)) }
+            }
+        )
+    } else pendingRelease?.let { release ->
         AppUpdateDialog(
             release = release,
             onPostpone = {

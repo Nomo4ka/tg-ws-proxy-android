@@ -7,6 +7,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -159,7 +161,9 @@ fun FloatingToolbar(
                 tonalElevation = 4.dp,
             ) {
                 Column(
-                    modifier = Modifier.padding(12.dp).width(panelWidthDp - 24.dp),
+                    modifier = Modifier
+                        .heightIn(max = (configuration.screenHeightDp - 96).coerceAtLeast(120).dp)
+                        .verticalScroll(rememberScrollState()).padding(12.dp).width(panelWidthDp - 24.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
@@ -187,6 +191,12 @@ fun FloatingToolbar(
                         label = stringResource(R.string.theme_dark),
                         selected = currentTheme == "dark",
                         onClick = { onThemeChange("dark"); isExpanded = false }
+                    )
+                    ThemeOption(
+                        icon = R.drawable.ic_dark_mode,
+                        label = stringResource(R.string.theme_black),
+                        selected = currentTheme == "amoled",
+                        onClick = { onThemeChange("amoled"); isExpanded = false }
                     )
 
                     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))

@@ -37,8 +37,9 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amurcanov.tgwsproxy.ProxyService
 import com.amurcanov.tgwsproxy.SettingsStore
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import com.amurcanov.tgwsproxy.R
+import com.amurcanov.tgwsproxy.UPDATE_CHECK_NEVER
+import com.amurcanov.tgwsproxy.DEFAULT_UPDATE_CHECK_INTERVAL_HOURS
 import kotlinx.coroutines.launch
 
 fun openTelegram(context: Context, url: String) {
@@ -86,6 +87,8 @@ fun SettingsTab(settingsStore: SettingsStore) {
     val savedCustomDomainEnabled by settingsStore.customCfDomainEnabled.collectAsStateWithLifecycle(initialValue = false)
     val savedCustomDomain by settingsStore.customCfDomain.collectAsStateWithLifecycle(initialValue = "")
     val autoStartOnBoot by settingsStore.autoStartOnBoot.collectAsStateWithLifecycle(initialValue = false)
+    val saving by settingsStore.energySaving.collectAsStateWithLifecycle(initialValue = false)
+    val schedule by settingsStore.updateSchedule.collectAsStateWithLifecycle(initialValue = null)
     val savedSecretKey by settingsStore.secretKey.collectAsStateWithLifecycle(initialValue = "LOADING")
 
     if (!isReady) {
@@ -124,19 +127,13 @@ fun SettingsTab(settingsStore: SettingsStore) {
         settingsStore.ensureSecretKey()
     }
 
-    var saveJob by remember { mutableStateOf<Job?>(null) }
-
     fun scheduleSave() {
-        saveJob?.cancel()
-        saveJob = scope.launch {
-            delay(300)
-            settingsStore.saveAll(
-                isDcAuto, dc1Text, dc2Text, dc3Text, dc4Text, dc5Text, dc203Text,
-                dc1mText, dc2mText, dc3mText, dc4mText, dc5mText, dc203mText,
-                experimentalMode, bindIpText, portText, selectedPoolSize,
-                cfEnabled, customCfDomainEnabled, customCfDomain
-            )
-        }
+        settingsStore.scheduleSave(
+            isDcAuto, dc1Text, dc2Text, dc3Text, dc4Text, dc5Text, dc203Text,
+            dc1mText, dc2mText, dc3mText, dc4mText, dc5mText, dc203mText,
+            experimentalMode, bindIpText, portText, selectedPoolSize,
+            cfEnabled, customCfDomainEnabled, customCfDomain
+        )
     }
 
     var showIpSetupDialog by rememberSaveable { mutableStateOf(false) }
@@ -215,6 +212,7 @@ fun SettingsTab(settingsStore: SettingsStore) {
                     ) {
                         androidx.compose.foundation.text.BasicTextField(
                             value = bindIpText,
+                            enabled = !isRunning,
                             onValueChange = { newValue ->
                                 bindIpText = newValue.filter { it.isDigit() || it == '.' }
                                 scheduleSave()
@@ -236,6 +234,7 @@ fun SettingsTab(settingsStore: SettingsStore) {
                         
                         androidx.compose.foundation.text.BasicTextField(
                             value = portText,
+                            enabled = !isRunning,
                             onValueChange = { 
                                 val filtered = it.filter { char -> char.isDigit() }
                                 if (filtered.length <= 5) { 
@@ -424,9 +423,31 @@ fun SettingsTab(settingsStore: SettingsStore) {
                     }
                 )
             }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+            PreferenceSwitch(R.string.energy_saver, R.string.energy_details, saving) {
+                scope.launch { settingsStore.saveEnergySaving(it) }
+            }
+            PreferenceSwitch(R.string.updates_auto, R.string.updates_desc, schedule?.hours != UPDATE_CHECK_NEVER) {
+                scope.launch {
+                    settingsStore.saveUpdateCheckIntervalHours(
+                        if (it) DEFAULT_UPDATE_CHECK_INTERVAL_HOURS else UPDATE_CHECK_NEVER
+                    )
+                }
+            }
         }
 
         Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun PreferenceSwitch(label: Int, detail: Int, value: Boolean, change: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(stringResource(label), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+            Text(stringResource(detail), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = value, onCheckedChange = change)
     }
 }
 

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="diag_title">Connection check</string>
+    <string name="diag_action">Check connection</string>
+    <string name="diag_subtitle">Network, proxy, Telegram and background access</string>
+    <string name="diag_note">This check uses local data only. To verify the connection to Telegram, open the proxy settings in your Telegram app.</string>
+    <string name="diag_retry">Check again</string>
+    <string name="diag_network">Network</string>
+    <string name="diag_offline">No active network. Connect to Wi-Fi or enable mobile data.</string>
+    <string name="diag_legacy_connected">Connected to a network. This Android version cannot confirm internet access.</string>
+    <string name="diag_portal">Sign in to this network and check again.</string>
+    <string name="diag_online">Android confirmed internet access.</string>
+    <string name="diag_unverified">Android has not verified internet access. Check your connection in a browser.</string>
+    <string name="diag_proxy">Proxy</string>
+    <string name="diag_listener_lost">The service is running but its listener stopped. Restart the proxy.</string>
+    <string name="diag_lan">The proxy is running outside loopback. For access on this device only, set the address to 127.0.0.1.</string>
+    <string name="diag_listener_ok">The proxy listener is running on this device.</string>
+    <string name="diag_idle">Start the proxy on the main screen to check it.</string>
+    <string name="diag_failed">Check the local address and port in Settings, then start the proxy again.</string>
+    <string name="diag_transition">The proxy is changing state. Check again in a few seconds.</string>
+    <string name="diag_telegram">Telegram</string>
+    <string name="diag_client_missing">No app for Telegram proxy links was found. Install a compatible app or copy the proxy link manually.</string>
+    <string name="diag_client_found">An app can open Telegram proxy links.</string>
+    <string name="diag_background">Background access</string>
+    <string name="diag_background_legacy">Check background permissions in the system app settings.</string>
+    <string name="diag_background_restricted">Android limits background activity. If connections drop with the screen off, review the battery settings for this app.</string>
+    <string name="diag_background_ok">Android reports no background restriction for this app.</string>
+    <string name="diag_notifications">Notifications</string>
+    <string name="diag_notifications_ok">App notifications are allowed.</string>
+    <string name="diag_notifications_off">Enable app notifications to see proxy controls in the notification shade.</string>
+    <string name="diag_unknown">No status available. Try again later.</string>
+    <string name="report_preview_title">Report preview</string>
+    <string name="report_preview_note">Only the text below will be copied. Log messages are replaced with categories and counts.</string>
+    <string name="report_copy_error">Could not access the clipboard</string>
+    <string name="report_preview_subtitle">Version, settings and error categories</string>
+    <string name="report_logs_action">Preview filtered log summary</string>
+</resources>

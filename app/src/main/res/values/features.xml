@@ -1,0 +1,26 @@
+<resources>
+    <string name="widget_name">TG Proxy · Quick control</string>
+    <string name="energy_saver">Battery saver</string>
+    <string name="energy_details">Allows CPU sleep and refreshes statistics every 10 seconds instead of 3. Background connections may pause with the screen off.</string>
+    <string name="session_restore">Restart the proxy?</string>
+    <string name="session_interrupted">Your last session ended unexpectedly. You can start again with your saved settings.</string>
+    <string name="traffic_history">Traffic</string>
+    <string name="history_keep">Remember daily totals</string>
+    <string name="history_note">Only data volumes are stored on this device for up to 30 days. The current session stays visible when history is off.</string>
+    <string name="history_delete">Clear history?</string>
+    <string name="history_disable">Turn off history and clear it?</string>
+    <string name="history_confirm">This will delete all daily totals. The proxy will keep running.</string>
+    <string name="period_today">Today</string>
+    <string name="period_week">7 days</string>
+    <string name="period_month">30 days</string>
+    <string name="period_start">−%1$d days</string>
+    <string name="rate_up">↑ %1$s/s</string>
+    <string name="rate_down">↓ %1$s/s</string>
+    <string name="copy_private_link">Copy proxy link</string>
+    <string name="updates_auto">Automatic update checks</string>
+    <string name="updates_desc">Check GitHub every 12 hours while the app is open. Manual checks are always available.</string>
+    <string name="theme_black">AMOLED</string>
+    <string name="widget_open">Open TG Proxy</string>
+    <string name="widget_retry">Retry</string>
+    <string name="widget_toggle">Start or stop the proxy</string>
+</resources>

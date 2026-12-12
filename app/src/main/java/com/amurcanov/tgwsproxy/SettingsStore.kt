@@ -11,6 +11,12 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "proxy_settings")
 
@@ -22,6 +28,8 @@ class SettingsStore(private val context: Context) {
         private const val LEGACY_DIRECT_DC_IP = "149.154.167.220"
         const val DEFAULT_LOG_SHOW_INFO = true
         const val DEFAULT_LOG_SHOW_ERROR = false
+        private val edits = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        @Volatile private var pendingEdit: Job? = null
     }
 
     private object Keys {
@@ -40,6 +48,7 @@ class SettingsStore(private val context: Context) {
         val CUSTOM_CF_DOMAIN_ENABLED = booleanPreferencesKey("custom_cf_domain_enabled")
         val CUSTOM_CF_DOMAIN = stringPreferencesKey("custom_cf_domain")
         val AUTO_START_ON_BOOT = booleanPreferencesKey("auto_start_on_boot")
+        val ENERGY_SAVING = booleanPreferencesKey("energy_saving")
         val SECRET_KEY = stringPreferencesKey("secret_key")
         val LOG_SHOW_DEBUG = booleanPreferencesKey("log_show_debug")
         val LOG_SHOW_INFO = booleanPreferencesKey("log_show_info")
@@ -86,6 +95,7 @@ class SettingsStore(private val context: Context) {
     val customCfDomainEnabled: Flow<Boolean> = context.dataStore.data.map { it[Keys.CUSTOM_CF_DOMAIN_ENABLED] ?: false }
     val customCfDomain: Flow<String> = context.dataStore.data.map { it[Keys.CUSTOM_CF_DOMAIN] ?: "" }
     val autoStartOnBoot: Flow<Boolean> = context.dataStore.data.map { it[Keys.AUTO_START_ON_BOOT] ?: false }
+    val energySaving: Flow<Boolean> = context.dataStore.data.map { it[Keys.ENERGY_SAVING] ?: false }
     val secretKey: Flow<String> = context.dataStore.data.map { it[Keys.SECRET_KEY] ?: "" }
 
     val logShowDebug: Flow<Boolean> = context.dataStore.data.map { it[Keys.LOG_SHOW_DEBUG] ?: false }
@@ -109,8 +119,15 @@ class SettingsStore(private val context: Context) {
     val updateDialogLastAction: Flow<String> = context.dataStore.data.map { it[Keys.UPDATE_DIALOG_LAST_ACTION] ?: "" }
     val updateDialogLastActionAt: Flow<Long> = context.dataStore.data.map { it[Keys.UPDATE_DIALOG_LAST_ACTION_AT] ?: 0L }
 
-    suspend fun ensureSecretKey(regenerate: Boolean = false): String {
-        val settings = context.dataStore.edit { prefs ->
+    suspend fun saveEnergySaving(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.ENERGY_SAVING] = enabled }
+    }
+
+    suspend fun ensureSecretKey(regenerate: Boolean = false): String =
+        checkNotNull(withSecret(regenerate)[Keys.SECRET_KEY])
+
+    private suspend fun withSecret(regenerate: Boolean): Preferences =
+        context.dataStore.edit { prefs ->
             val current = prefs[Keys.SECRET_KEY].orEmpty().trim()
             prefs[Keys.SECRET_KEY] = if (!regenerate && current.matches(Regex("[0-9a-fA-F]{32}"))) {
                 current
@@ -120,8 +137,40 @@ class SettingsStore(private val context: Context) {
                 bytes.joinToString("") { "%02x".format(it) }
             }
         }
-        return checkNotNull(settings[Keys.SECRET_KEY])
+
+    // Read one immutable snapshot for the whole start command, including widgets.
+    internal suspend fun launchSettings(): LaunchSettings {
+        pendingEdit?.join()
+        val prefs = withSecret(false)
+        val cf = prefs[Keys.CFPROXY_ENABLED] ?: true
+        val dcs = buildList {
+            if (prefs[Keys.IS_DC_AUTO] == false) {
+                val ids = if (prefs[Keys.IS_EXPERIMENTAL_MODE] == true)
+                    listOf(1, 2, 3, 4, 5, 203, -1, -2, -3, -4, -5, -203)
+                else listOf(1, 2, 3, 4)
+                for (id in ids) {
+                    val key = if (id > 0) "dc$id" else "dc${-id}m"
+                    val ip = prefs[stringPreferencesKey(key)]?.trim().orEmpty()
+                    if (ip.isNotEmpty()) add("$id:$ip")
+                }
+            }
+        }
+        return LaunchSettings(
+            host = prefs[Keys.BIND_IP]?.trim().orEmpty().ifEmpty { "127.0.0.1" },
+            port = (prefs[Keys.PORT] ?: "1443").toIntOrNull() ?: 0,
+            ips = dcs.joinToString(","),
+            poolSize = (prefs[Keys.POOL_SIZE] ?: 4).coerceIn(0, 16),
+            cfEnabled = cf,
+            cfDomain = if (cf && prefs[Keys.CUSTOM_CF_DOMAIN_ENABLED] == true)
+                prefs[Keys.CUSTOM_CF_DOMAIN].orEmpty().trim() else "",
+            secret = checkNotNull(prefs[Keys.SECRET_KEY])
+        )
     }
+
+    internal class LaunchSettings(
+        val host: String, val port: Int, val ips: String, val poolSize: Int,
+        val cfEnabled: Boolean, val cfDomain: String, val secret: String
+    )
 
     suspend fun saveThemeMode(mode: String) {
         context.dataStore.edit { it[Keys.THEME_MODE] = mode }
@@ -201,31 +250,37 @@ class SettingsStore(private val context: Context) {
         }
     }
 
-    suspend fun saveAll(isDcAuto: Boolean, dc1: String, dc2: String, dc3: String, dc4: String, dc5: String, dc203: String,
+    // Capture the values now. A tab change must not cancel the pending write.
+    fun scheduleSave(isDcAuto: Boolean, dc1: String, dc2: String, dc3: String, dc4: String, dc5: String, dc203: String,
                         dc1m: String, dc2m: String, dc3m: String, dc4m: String, dc5m: String, dc203m: String,
                         isExperimental: Boolean, bindIp: String, port: String, poolSize: Int,
                         cfproxyEnabled: Boolean, customCfDomainEnabled: Boolean, customCfDomain: String) {
-        context.dataStore.edit {
-            it[Keys.IS_DC_AUTO] = isDcAuto
-            it[Keys.DC1] = dc1
-            it[Keys.DC2] = dc2
-            it[Keys.DC3] = dc3
-            it[Keys.DC4] = dc4
-            it[stringPreferencesKey("dc5")] = dc5
-            it[stringPreferencesKey("dc203")] = dc203
-            it[stringPreferencesKey("dc1m")] = dc1m
-            it[stringPreferencesKey("dc2m")] = dc2m
-            it[stringPreferencesKey("dc3m")] = dc3m
-            it[stringPreferencesKey("dc4m")] = dc4m
-            it[stringPreferencesKey("dc5m")] = dc5m
-            it[stringPreferencesKey("dc203m")] = dc203m
-            it[Keys.IS_EXPERIMENTAL_MODE] = isExperimental
-            it[Keys.BIND_IP] = bindIp
-            it[Keys.PORT] = port
-            it[Keys.POOL_SIZE] = poolSize
-            it[Keys.CFPROXY_ENABLED] = cfproxyEnabled
-            it[Keys.CUSTOM_CF_DOMAIN_ENABLED] = customCfDomainEnabled
-            it[Keys.CUSTOM_CF_DOMAIN] = customCfDomain
+        val store = context.dataStore
+        pendingEdit?.cancel()
+        pendingEdit = edits.launch {
+            delay(200)
+            store.edit {
+                it[Keys.IS_DC_AUTO] = isDcAuto
+                it[Keys.DC1] = dc1
+                it[Keys.DC2] = dc2
+                it[Keys.DC3] = dc3
+                it[Keys.DC4] = dc4
+                it[stringPreferencesKey("dc5")] = dc5
+                it[stringPreferencesKey("dc203")] = dc203
+                it[stringPreferencesKey("dc1m")] = dc1m
+                it[stringPreferencesKey("dc2m")] = dc2m
+                it[stringPreferencesKey("dc3m")] = dc3m
+                it[stringPreferencesKey("dc4m")] = dc4m
+                it[stringPreferencesKey("dc5m")] = dc5m
+                it[stringPreferencesKey("dc203m")] = dc203m
+                it[Keys.IS_EXPERIMENTAL_MODE] = isExperimental
+                it[Keys.BIND_IP] = bindIp
+                it[Keys.PORT] = port
+                it[Keys.POOL_SIZE] = poolSize
+                it[Keys.CFPROXY_ENABLED] = cfproxyEnabled
+                it[Keys.CUSTOM_CF_DOMAIN_ENABLED] = customCfDomainEnabled
+                it[Keys.CUSTOM_CF_DOMAIN] = customCfDomain
+            }
         }
     }
 }

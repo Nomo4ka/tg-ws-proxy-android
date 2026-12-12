@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
@@ -17,6 +18,9 @@ import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import java.util.concurrent.Executors
 
 class ProxyService : Service() {
@@ -24,6 +28,7 @@ class ProxyService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var statsJob: Job? = null
     private var transitionJob: Job? = null
+    private var session: SessionProgress? = null
     private var lastNotificationContent: String = ""
     private var lastNotificationAtMs: Long = 0L
     private var notificationStartedAtMs: Long = 0L
@@ -53,6 +58,7 @@ class ProxyService : Service() {
 
         // Stats/notification update interval
         private const val STATS_UPDATE_MS = 3_000L
+        private const val SAVER_UPDATE_MS = 10_000L
         private const val NOTIFICATION_MIN_UPDATE_MS = 3_000L
 
         // FIFO across service recreation. A late start cannot overtake cleanup.
@@ -63,6 +69,19 @@ class ProxyService : Service() {
         val status: StateFlow<ProxyStatus> = _status
         private val _stats = MutableStateFlow(SessionStats())
         val stats: StateFlow<SessionStats> = _stats
+
+        private const val RUN_STATE = "proxy_session"
+        private const val INTERRUPTED = "running"
+
+        // A prompt is offered once. Only an explicit user action can start the
+        // proxy from this marker, which contains no address or credentials.
+        fun consumeInterruptedSession(context: Context): Boolean {
+            if (_status.value != ProxyStatus.Idle) return false
+            val prefs = context.getSharedPreferences(RUN_STATE, Context.MODE_PRIVATE)
+            if (!prefs.getBoolean(INTERRUPTED, false)) return false
+            prefs.edit().remove(INTERRUPTED).apply()
+            return true
+        }
     }
 
     override fun onCreate() {
@@ -100,6 +119,11 @@ class ProxyService : Service() {
     private fun setStatus(value: ProxyStatus) {
         _status.value = value
         syncProxyTile(this)
+        ProxyWidget.refresh(this)
+    }
+
+    private fun rememberSession(running: Boolean) {
+        getSharedPreferences(RUN_STATE, MODE_PRIVATE).edit().putBoolean(INTERRUPTED, running).apply()
     }
 
     private fun startProxy(config: Intent, restart: Boolean = false) {
@@ -114,7 +138,7 @@ class ProxyService : Service() {
         val secret = config.getStringExtra(EXTRA_SECRET_KEY).orEmpty()
 
         statsJob?.cancel()
-        _stats.value = SessionStats()
+        if (!restart) _stats.value = SessionStats()
         setStatus(if (restart) ProxyStatus.Restarting else ProxyStatus.Starting)
         notificationStartedAtMs = System.currentTimeMillis()
         lastNotificationContent = getString(
@@ -138,8 +162,6 @@ class ProxyService : Service() {
                 return
             }
         }
-        acquireWakeLock()
-
         transitionJob = serviceScope.launch {
             if (restart && !stopNative()) {
                 finishService(getString(R.string.proxy_stop_failed))
@@ -169,42 +191,80 @@ class ProxyService : Service() {
                 finishService(error)
                 return@launch
             }
+            if (session == null) {
+                session = SessionProgress(SystemClock.elapsedRealtime())
+                TrafficHistory.begin(this@ProxyService)
+                rememberSession(true)
+            } else {
+                session?.nextListener()
+                _stats.value = _stats.value.copy(active = 0)
+            }
             setStatus(ProxyStatus.Running(host, port, secret, pool, cf))
             updateNotification(getString(R.string.notification_running), force = true)
             Log.i(TAG, "Proxy ready: listening on port $port")
-            startStats()
+            startStats(host)
         }
     }
 
-    private fun startStats() {
-        val startedAt = SystemClock.elapsedRealtime()
+    private fun startStats(host: String) {
         statsJob = serviceScope.launch {
-            launch {
-                while (isActive) {
-                    delay(WAKELOCK_REFRESH_MS)
+            if (canRebindAfterHandover(host)) launch {
+                observeRouteChanges(applicationContext) {
+                    val config = lastConfig
+                    if (config != null && _status.value is ProxyStatus.Running) {
+                        Log.i(TAG, "Network changed, refreshing proxy connections")
+                        startProxy(config, restart = true)
+                    }
+                }
+            }
+            SettingsStore(applicationContext).energySaving
+                .distinctUntilChanged()
+                .catch { error ->
+                    Log.w(TAG, "Power settings unavailable", error)
+                    emit(false)
+                }
+                .collectLatest { saving ->
                     releaseWakeLock()
-                    acquireWakeLock()
+                    coroutineScope {
+                        if (!saving) launch {
+                            while (isActive) {
+                                acquireWakeLock()
+                                delay(WAKELOCK_REFRESH_MS)
+                                releaseWakeLock()
+                            }
+                        }
+                        while (isActive) {
+                            delay(if (saving) SAVER_UPDATE_MS else STATS_UPDATE_MS)
+                            val stats = sampleTraffic() ?: continue
+                            val traffic = formatBytes(stats.uploaded + stats.downloaded)
+                            updateNotification(getString(R.string.notification_traffic, traffic, stats.active))
+                        }
+                    }
                 }
-            }
-            while (isActive) {
-                delay(STATS_UPDATE_MS)
-                try {
-                    val raw = withContext(Dispatchers.IO) { NativeProxy.getStats() } ?: continue
-                    val stats = SessionStats.parse(raw, (SystemClock.elapsedRealtime() - startedAt) / 1000)
-                    _stats.value = stats
-                    val traffic = formatBytes(stats.uploaded + stats.downloaded)
-                    updateNotification(getString(R.string.notification_traffic, traffic, stats.active))
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Log.w(TAG, "Stats update failed", e)
-                }
-            }
+        }
+    }
+
+    private suspend fun sampleTraffic(): SessionStats? {
+        val progress = session ?: return null
+        return try {
+            val raw = withContext(nativeDispatcher) { NativeProxy.getStats() } ?: return null
+            val stats = progress.sample(raw, SystemClock.elapsedRealtime())
+            _stats.value = stats
+            TrafficHistory.record(this, stats)
+            stats
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Stats update failed", e)
+            null
         }
     }
 
     private suspend fun stopNative(): Boolean {
         return try {
+            // StopProxy resets native byte counters. Account for the interval
+            // since the last scheduled sample before relinquishing the port.
+            sampleTraffic()
             val result = withContext(nativeDispatcher) { NativeProxy.stopProxy() }
             // -1 means there was no listener, e.g. a cancelled start.
             result == 0 || result == -1
@@ -217,6 +277,7 @@ class ProxyService : Service() {
     }
 
     private fun stopProxy() {
+        rememberSession(false)
         if (_status.value == ProxyStatus.Stopping) return
         if (_status.value.canStart) {
             stopSelf()
@@ -231,10 +292,19 @@ class ProxyService : Service() {
         }
     }
 
+    private fun finishSession() {
+        if (session != null) {
+            TrafficHistory.finish(this)
+            session = null
+        }
+        _stats.value = SessionStats()
+    }
+
     private fun finishService(error: String?) {
         lastConfig = null
         releaseWakeLock()
-        _stats.value = SessionStats()
+        rememberSession(false)
+        finishSession()
         if (error == null) {
             setStatus(ProxyStatus.Idle)
         } else {
@@ -365,7 +435,7 @@ class ProxyService : Service() {
                 runCatching { NativeProxy.stopProxy() }
                     .onFailure { Log.e(TAG, "Cleanup failed", it) }
             }
-            _stats.value = SessionStats()
+            finishSession()
             setStatus(ProxyStatus.Idle)
         }
         super.onDestroy()
@@ -373,5 +443,25 @@ class ProxyService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? {
         return null
+    }
+}
+
+/** Counts one user session across any number of fresh native listeners. */
+internal class SessionProgress(private val startedAt: Long) {
+    private var prefix = SessionStats()
+    private var latest = SessionStats()
+
+    fun nextListener() {
+        prefix = latest
+    }
+
+    fun sample(summary: String, now: Long): SessionStats {
+        val current = SessionStats.parse(summary, (now - startedAt).coerceAtLeast(0L) / 1000)
+        // A stop can interrupt a pending restart after native counters are cleared.
+        latest = current.copy(
+            uploaded = maxOf(latest.uploaded, prefix.uploaded + current.uploaded),
+            downloaded = maxOf(latest.downloaded, prefix.downloaded + current.downloaded)
+        )
+        return latest
     }
 }

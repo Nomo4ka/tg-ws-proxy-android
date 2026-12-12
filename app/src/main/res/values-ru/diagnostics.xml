@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="diag_title">Проверка подключения</string>
+    <string name="diag_action">Проверить подключение</string>
+    <string name="diag_subtitle">Сеть, прокси, Telegram и фоновая работа</string>
+    <string name="diag_note">Проверка выполняется на устройстве. Связь с серверами Telegram можно проверить в настройках прокси самого мессенджера.</string>
+    <string name="diag_retry">Повторить</string>
+    <string name="diag_network">Сеть</string>
+    <string name="diag_offline">Нет активной сети. Подключитесь к Wi-Fi или включите мобильные данные.</string>
+    <string name="diag_legacy_connected">Сеть подключена. Эта версия Android не позволяет подтвердить доступ в интернет.</string>
+    <string name="diag_portal">Пройдите авторизацию в сети и повторите проверку.</string>
+    <string name="diag_online">Android подтвердил доступ в интернет.</string>
+    <string name="diag_unverified">Android не подтвердил доступ в интернет. Проверьте соединение в браузере.</string>
+    <string name="diag_proxy">Прокси</string>
+    <string name="diag_listener_lost">Служба работает, но ядро прекратило приём соединений. Перезапустите прокси.</string>
+    <string name="diag_lan">Прокси может быть доступен другим устройствам. Чтобы ограничить доступ этим телефоном, укажите в настройках адрес 127.0.0.1.</string>
+    <string name="diag_listener_ok">Ядро принимает локальные подключения.</string>
+    <string name="diag_idle">Запустите прокси на главном экране и повторите проверку.</string>
+    <string name="diag_failed">Проверьте локальный адрес и порт в настройках. Затем запустите прокси ещё раз.</string>
+    <string name="diag_transition">Состояние прокси меняется. Повторите проверку через несколько секунд.</string>
+    <string name="diag_telegram">Telegram</string>
+    <string name="diag_client_missing">Не найдено приложение для открытия ссылок Telegram. Установите совместимый клиент или скопируйте ссылку вручную.</string>
+    <string name="diag_client_found">Найдено приложение, которое открывает ссылки Telegram.</string>
+    <string name="diag_background">Фоновая работа</string>
+    <string name="diag_background_legacy">Проверьте разрешение на фоновую работу в системных настройках приложения.</string>
+    <string name="diag_background_restricted">Android ограничивает фоновую работу. Если связь пропадает при выключенном экране, проверьте настройки батареи для приложения.</string>
+    <string name="diag_background_ok">Android не сообщает об ограничении фоновой работы приложения.</string>
+    <string name="diag_notifications">Уведомления</string>
+    <string name="diag_notifications_ok">Уведомления приложения разрешены.</string>
+    <string name="diag_notifications_off">Для управления прокси из шторки разрешите уведомления приложения.</string>
+    <string name="diag_unknown">Состояние неизвестно. Повторите проверку позже.</string>
+    <string name="report_preview_title">Предпросмотр отчёта</string>
+    <string name="report_preview_note">В буфер обмена попадёт только текст ниже. Вместо исходных сообщений журнала указаны категории и число повторов.</string>
+    <string name="report_copy_error">Не удалось скопировать отчёт</string>
+    <string name="report_preview_subtitle">Версия, настройки и категории ошибок</string>
+    <string name="report_logs_action">Просмотреть сводку журнала</string>
+</resources>

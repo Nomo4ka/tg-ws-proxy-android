@@ -1,0 +1,26 @@
+<resources>
+    <string name="widget_name">TG Proxy · Управление</string>
+    <string name="energy_saver">Экономия заряда</string>
+    <string name="energy_details">Разрешает процессору переходить в спящий режим и обновляет статистику раз в 10 секунд вместо 3. При выключенном экране связь может прерываться.</string>
+    <string name="session_restore">Запустить прокси снова?</string>
+    <string name="session_interrupted">Предыдущий сеанс прервался. Можно запустить прокси с сохранёнными настройками.</string>
+    <string name="traffic_history">Трафик</string>
+    <string name="history_keep">Сохранять по дням</string>
+    <string name="history_note">На устройстве хранятся только объёмы трафика за последние 30 дней. Если отключить историю, статистика текущего сеанса останется на экране.</string>
+    <string name="history_delete">Очистить историю?</string>
+    <string name="history_disable">Отключить и очистить историю?</string>
+    <string name="history_confirm">Будут удалены суточные итоги за все дни. Это не прервёт работу прокси.</string>
+    <string name="period_today">Сегодня</string>
+    <string name="period_week">7 дней</string>
+    <string name="period_month">30 дней</string>
+    <string name="period_start">−%1$d дн.</string>
+    <string name="rate_up">↑ %1$s/с</string>
+    <string name="rate_down">↓ %1$s/с</string>
+    <string name="copy_private_link">Скопировать ссылку прокси</string>
+    <string name="updates_auto">Проверять обновления</string>
+    <string name="updates_desc">Приложение проверяет GitHub каждые 12 часов, пока открыто. Ручная проверка доступна всегда.</string>
+    <string name="theme_black">AMOLED</string>
+    <string name="widget_open">Открыть TG Proxy</string>
+    <string name="widget_retry">Повторить</string>
+    <string name="widget_toggle">Запустить или остановить прокси</string>
+</resources>

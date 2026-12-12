@@ -34,6 +34,7 @@ jobs:
       contents: read
     outputs:
       version_code: ${{ steps.version.outputs.code }}
+      checked_sha256: ${{ steps.policy.outputs.sha256 }}
     steps:
       - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
         with:
@@ -102,6 +103,22 @@ jobs:
           java -classpath gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain \
             --no-daemon :app:testUniversalDebugUnitTest :app:assembleUniversalRelease
 
+      - name: Check packaged permissions and exported components
+        id: policy
+        run: |
+          apk=app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk
+          node --test scripts/release.test.mjs
+          node scripts/release-policy.mjs "$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION/aapt" "$apk"
+          echo "sha256=$(sha256sum "$apk" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Exercise Android startup and update on a disposable emulator
+        timeout-minutes: 12
+        env:
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+        run: |
+          bash scripts/smoke-release.sh \
+            app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk "$VERSION_CODE"
+
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: unsigned-android-apk
@@ -135,6 +152,7 @@ jobs:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           VERSION_CODE: ${{ needs.build.outputs.version_code }}
+          CHECKED_SHA256: ${{ needs.build.outputs.checked_sha256 }}
         run: |
           : "${ANDROID_KEYSTORE_BASE64:?Missing Android signing keystore secret}"
           : "${ANDROID_KEYSTORE_PASSWORD:?Missing Android signing password secret}"
@@ -142,6 +160,8 @@ jobs:
           apk="tg-ws-proxy-local-${version%-local}-universal.apk"
           tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION"
           unsigned=app-universal-release-unsigned.apk
+          [[ "$CHECKED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          echo "$CHECKED_SHA256  $unsigned" | sha256sum --check
           aligned="$RUNNER_TEMP/aligned.apk"
           key=$(mktemp "$RUNNER_TEMP/signing-XXXXXX.p12")
           trap 'rm -f -- "$key" "$aligned"' EXIT
@@ -151,6 +171,7 @@ jobs:
           "$tools/apksigner" sign --ks "$key" --ks-type PKCS12 --ks-key-alias tgws-local \
             --ks-pass env:ANDROID_KEYSTORE_PASSWORD --v4-signing-enabled false --out "$apk" "$aligned"
           "$tools/zipalign" -P 16 -c 4 "$apk"
+          cmp <(unzip -p "$unsigned" AndroidManifest.xml) <(unzip -p "$apk" AndroidManifest.xml)
           cert=$("$tools/apksigner" verify --print-certs "$apk" |
             sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([[:xdigit:]]+)$/\1/p')
           if [[ "$cert" != '6aa073fe40ccfbe638ead7afc7e48fe575ec96e30a3a46e36aac9e7cdda3f4c4' ]]; then

@@ -3,6 +3,8 @@ package com.amurcanov.tgwsproxy
 import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -60,11 +62,39 @@ data class AppReleaseInfo(
 const val UPDATE_DIALOG_ACTION_POSTPONED = "postponed"
 const val UPDATE_DIALOG_ACTION_UPDATE = "update"
 
-suspend fun fetchLatestReleaseInfo(): AppReleaseInfo? = withContext(Dispatchers.IO) {
+internal class ReleaseChecks(
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val request: suspend () -> AppReleaseInfo?
+) {
+    private val lock = Mutex()
+    @Volatile private var generation = 0L
+    private var lastResult: AppReleaseInfo? = null
+    private var completedAt = 0L
+
+    suspend fun check(manual: Boolean): AppReleaseInfo? {
+        val seen = generation
+        return lock.withLock {
+            // Share an overlapping request, including a failed one. A later manual
+            // retry always goes to GitHub. Auto checks can reuse recent results.
+            if (seen != generation || (!manual && generation != 0L && clock() - completedAt in 0L..59_999L)) {
+                return@withLock lastResult
+            }
+            lastResult = request()
+            completedAt = clock()
+            generation++
+            lastResult
+        }
+    }
+}
+
+private val releaseChecks = ReleaseChecks { withContext(Dispatchers.IO) {
     fetchReleaseFromLatestWebRedirect()
         ?: fetchReleaseFromLatestEndpoint()
         ?: fetchLatestStableReleaseFromList()
-}
+} }
+
+suspend fun fetchLatestReleaseInfo(manual: Boolean = false): AppReleaseInfo? =
+    releaseChecks.check(manual)
 
 fun isNewerVersion(local: String, remote: String): Boolean {
     val localParts = versionParts(local)

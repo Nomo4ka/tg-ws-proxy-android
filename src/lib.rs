@@ -129,6 +129,15 @@ pub unsafe extern "C" fn StartProxy(
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn ListenerActive() -> c_int {
+    // Inspect the listener without making a connection or blocking on a transition.
+    match state_cell().try_lock() {
+        None => -1,
+        Some(state) => i32::from(state.as_ref().is_some_and(|s| !s.handle.is_finished())),
+    }
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn StopProxy() -> c_int {
     let cell = state_cell();
     let mut guard = cell.lock();
@@ -328,6 +337,7 @@ mod tests {
         let addr = busy.local_addr().unwrap();
         let port = i32::from(addr.port());
         assert_eq!(start(port, key), -3);
+        assert_eq!(ListenerActive(), 0);
         drop(busy);
         for invalid in [-1, 0, 65536] {
             assert_eq!(start(invalid, key), -2);
@@ -336,6 +346,7 @@ mod tests {
         assert_eq!(start(port, c"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"), -2);
         for _ in 0..10 {
             assert_eq!(start(port, key), 0);
+            assert_eq!(ListenerActive(), 1);
             assert_eq!(start(port, key), -1);
             let clients: Vec<_> = (0..4).map(|_| TcpStream::connect(addr).unwrap()).collect();
             let deadline = Instant::now() + Duration::from_secs(3);
@@ -344,6 +355,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(5));
             }
             assert_eq!(StopProxy(), 0);
+            assert_eq!(ListenerActive(), 0);
             assert_eq!(StopProxy(), -1);
             assert_eq!(STATS.connections_active.load(Ordering::Relaxed), 0);
             for mut client in clients {

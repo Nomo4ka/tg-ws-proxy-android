@@ -42,6 +42,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -143,6 +145,7 @@ fun ConnectionTab(settingsStore: SettingsStore) {
     }
 
     val isActiveVisual = !status.canStart
+    val toggleLabel = stringResource(if (isActiveVisual) R.string.notification_disconnect else R.string.proxy_start)
     val logoScale by animateFloatAsState(
         targetValue = if (isActiveVisual) 1.12f else 0.94f,
         animationSpec = tween(durationMillis = 650, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)),
@@ -184,6 +187,8 @@ fun ConnectionTab(settingsStore: SettingsStore) {
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurface
             )
+            Spacer(Modifier.weight(1f))
+            TrafficButton()
         }
 
         Spacer(modifier = Modifier.height(8.dp))
@@ -207,11 +212,12 @@ fun ConnectionTab(settingsStore: SettingsStore) {
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(180.dp)
+                            .size(if (isRunning) 126.dp else 172.dp)
                             .clip(RoundedCornerShape(40.dp))
+                            .semantics { contentDescription = toggleLabel }
                             .clickable(
                                 enabled = !submitting && status != ProxyStatus.Stopping,
-                                onClickLabel = stringResource(if (isActiveVisual) R.string.notification_disconnect else R.string.proxy_start),
+                                role = androidx.compose.ui.semantics.Role.Button,
                                 interactionSource = logoInteractionSource,
                                 indication = null,
                                 onClick = if (isActiveVisual) disconnectAction else connectAction
@@ -330,7 +336,7 @@ fun ConnectionTab(settingsStore: SettingsStore) {
                                     .padding(horizontal = 16.dp)
                             ) {
                                 Text(
-                                    text = proxyUrl.toString(),
+                                    text = stringResource(R.string.copy_private_link),
                                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
                                     maxLines = 1,
@@ -370,6 +376,7 @@ private fun SessionSummary() {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
+            LiveTraffic()
             Text(
                 "↓ ${formatBytes(stats.downloaded)}     ↑ ${formatBytes(stats.uploaded)}",
                 style = MaterialTheme.typography.titleSmall,

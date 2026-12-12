@@ -234,18 +234,25 @@ fun TgWsProxyTheme(
     content: @Composable () -> Unit
 ) {
     val darkTheme = when (themeMode) {
-        "dark" -> true
+        "dark", "amoled" -> true
         "light" -> false
         else -> isSystemInDarkTheme()
     }
 
-    val colorScheme = when {
+    val baseScheme = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             val context = LocalContext.current
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
         else -> getAppColorScheme(themePalette, darkTheme)
     }
+    val colorScheme = if (themeMode == "amoled") baseScheme.copy(
+        background = Color.Black,
+        surface = Color(0xFF09090B),
+        surfaceContainerLowest = Color.Black,
+        surfaceContainerLow = Color(0xFF101012),
+        surfaceContainer = Color(0xFF161618)
+    ) else baseScheme
     val view = LocalView.current
 
     if (!view.isInEditMode) {
