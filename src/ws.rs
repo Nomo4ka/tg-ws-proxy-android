@@ -17,6 +17,9 @@ use tokio::net::TcpStream;
 use tokio_rustls::client::TlsStream;
 use tokio_rustls::TlsConnector;
 
+#[cfg(test)]
+mod tests;
+
 // ---------------------------------------------------------------------------
 // WS opcodes — proxy/raw_websocket.py
 // ---------------------------------------------------------------------------

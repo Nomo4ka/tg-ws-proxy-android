@@ -148,10 +148,12 @@ fun InfoTab(settingsStore: SettingsStore) {
     val scrollState = rememberScrollState()
     val updateStatusSubtitle = when {
         isCheckingUpdates -> stringResource(R.string.update_checking)
+        updateLastError.isNotBlank() && updateLatestVersion.isNotBlank() ->
+            stringResource(R.string.update_check_failed_known, updateLatestVersion)
+        updateLastError.isNotBlank() -> stringResource(R.string.update_last_check_failed)
         updateLatestVersion.isNotBlank() && isNewerVersion(currentVersion, updateLatestVersion) ->
             stringResource(R.string.update_available_on_github, updateLatestVersion)
         updateLatestVersion.isNotBlank() -> stringResource(R.string.update_latest_version, updateLatestVersion)
-        updateLastError.isNotBlank() -> stringResource(R.string.update_last_check_failed)
         else -> stringResource(R.string.update_check_manually)
     }
     val reportText = buildSupportReport(

@@ -792,7 +792,7 @@ pub async fn bridge_ws<R, W>(
     let dc_tag = format!("DC{}{}", dc, if is_media { "m" } else { "" });
     let ws = Arc::new(ws);
     let last_activity = Arc::new(Mutex::new(std::time::Instant::now()));
-    let cancel = Arc::new(tokio::sync::Notify::new());
+    let cancel = CancellationToken::new();
     let start = now_monotonic();
 
     let mut conn_read = conn_read;
@@ -803,25 +803,25 @@ pub async fn bridge_ws<R, W>(
     let la_ping = last_activity.clone();
     let cancel_ping = cancel.clone();
     let cancel_token_ping = cancel_token.clone();
-    let ping_task = tokio::spawn(async move {
+    let ping_task = async move {
         let mut interval = tokio::time::interval(BRIDGE_PING_INTERVAL);
         interval.tick().await;
         loop {
             tokio::select! {
                 _ = cancel_token_ping.cancelled() => return,
-                _ = cancel_ping.notified() => return,
+                _ = cancel_ping.cancelled() => return,
                 _ = interval.tick() => {
                     let idle = la_ping.lock().await.elapsed();
                     if idle > BRIDGE_PING_INTERVAL {
                         if ws_ping.send_ping().await.is_err() {
-                            cancel_ping.notify_waiters();
+                            cancel_ping.cancel();
                             return;
                         }
                     }
                 }
             }
         }
-    });
+    };
 
     // up: client -> ws
     let ws_up = ws.clone();
@@ -834,12 +834,12 @@ pub async fn bridge_ws<R, W>(
     let up_packets_c = up_packets.clone();
     let close_reason_up = Arc::new(Mutex::new(String::new()));
     let close_reason_up_c = close_reason_up.clone();
-    let up_task = tokio::spawn(async move {
+    let up_task = async move {
         let mut buf = vec![0u8; WS_BRIDGE_CHUNK_SIZE];
         loop {
             let read_res = tokio::select! {
                 _ = cancel_token_up.cancelled() => break,
-                _ = cancel_up.notified() => break,
+                _ = cancel_up.cancelled() => break,
                 r = tokio::time::timeout(BRIDGE_READ_TIMEOUT, conn_read.read(&mut buf)) => r,
             };
             let n = match read_res {
@@ -902,8 +902,8 @@ pub async fn bridge_ws<R, W>(
                 break;
             }
         }
-        cancel_up.notify_waiters();
-    });
+        cancel_up.cancel();
+    };
 
     // down: ws -> client
     let ws_down = ws.clone();
@@ -916,11 +916,11 @@ pub async fn bridge_ws<R, W>(
     let down_packets_c = down_packets.clone();
     let close_reason_down = Arc::new(Mutex::new(String::new()));
     let close_reason_down_c = close_reason_down.clone();
-    let down_task = tokio::spawn(async move {
+    let down_task = async move {
         loop {
             let recv_res = tokio::select! {
                 _ = cancel_token_down.cancelled() => break,
-                _ = cancel_down.notified() => break,
+                _ = cancel_down.cancelled() => break,
                 r = ws_down.recv_with_timeout(BRIDGE_READ_TIMEOUT) => r,
             };
             let mut data = match recv_res {
@@ -952,13 +952,18 @@ pub async fn bridge_ws<R, W>(
                 break;
             }
         }
-        cancel_down.notify_waiters();
-    });
+        cancel_down.cancel();
+    };
 
-    let _ = up_task.await;
-    let _ = down_task.await;
-    cancel.notify_waiters();
-    ping_task.abort();
+    // Dropping a client must also drop both directions and its keepalive.
+    // Wait for pending writes on normal EOF, but stop immediately on shutdown.
+    let transfer = async { tokio::join!(up_task, down_task); };
+    tokio::pin!(transfer);
+    tokio::select! {
+        _ = cancel_token.cancelled() => return,
+        _ = &mut transfer => {}
+        _ = ping_task => { transfer.await; }
+    }
 
     let close_reason = {
         let up_r = close_reason_up.lock().await.clone();
@@ -1045,7 +1050,7 @@ pub async fn bridge_tcp<CR, CW>(
     let tg_enc = Arc::new(Mutex::new(tg_enc));
     let tg_dec = Arc::new(Mutex::new(tg_dec));
 
-    let cancel = Arc::new(tokio::sync::Notify::new());
+    let cancel = CancellationToken::new();
 
     let cancel_up = cancel.clone();
     let cancel_token_up = cancel_token.clone();
@@ -1056,7 +1061,7 @@ pub async fn bridge_tcp<CR, CW>(
         loop {
             let n = tokio::select! {
                 _ = cancel_token_up.cancelled() => break,
-                _ = cancel_up.notified() => break,
+                _ = cancel_up.cancelled() => break,
                 r = tokio::time::timeout(BRIDGE_READ_TIMEOUT, c_read.read(&mut buf)) => match r {
                     Ok(Ok(0)) => break,
                     Ok(Ok(n)) => n,
@@ -1071,7 +1076,7 @@ pub async fn bridge_tcp<CR, CW>(
                 break;
             }
         }
-        cancel_up.notify_waiters();
+        cancel_up.cancel();
     };
 
     let cancel_down = cancel.clone();
@@ -1083,7 +1088,7 @@ pub async fn bridge_tcp<CR, CW>(
         loop {
             let n = tokio::select! {
                 _ = cancel_token_down.cancelled() => break,
-                _ = cancel_down.notified() => break,
+                _ = cancel_down.cancelled() => break,
                 r = tokio::time::timeout(BRIDGE_READ_TIMEOUT, r_read.read(&mut buf)) => match r {
                     Ok(Ok(0)) => break,
                     Ok(Ok(n)) => n,
@@ -1098,7 +1103,7 @@ pub async fn bridge_tcp<CR, CW>(
                 break;
             }
         }
-        cancel_down.notify_waiters();
+        cancel_down.cancel();
     };
 
     tokio::join!(up, down);
@@ -1512,9 +1517,9 @@ pub async fn handle_client(
     struct ActiveGuard;
     impl Drop for ActiveGuard {
         fn drop(&mut self) {
-            if STATS.connections_active.load(Ordering::Relaxed) > 0 {
-                STATS.connections_active.fetch_sub(1, Ordering::Relaxed);
-            }
+            let _ = STATS.connections_active.fetch_update(
+                Ordering::Relaxed, Ordering::Relaxed, |n| (n > 0).then(|| n - 1),
+            );
         }
     }
     let _guard = ActiveGuard;
@@ -2103,12 +2108,16 @@ pub async fn run_proxy(
         *m = dc_opt_map.clone();
     }
 
-    start_cfproxy_refresh();
+    // Each listener owns its background work and active clients.
+    let mut tasks = tokio::task::JoinSet::new();
+    if CFPROXY_ENABLED.load(Ordering::Relaxed) && CFPROXY.read().user_domain.is_empty() {
+        tasks.spawn(refresh_cfproxy_domains());
+    }
 
     {
         let p = pools.clone();
         let map = dc_opt_map.clone();
-        tokio::spawn(async move {
+        tasks.spawn(async move {
             p.warmup(&map).await;
         });
     }
@@ -2141,7 +2150,7 @@ pub async fn run_proxy(
     }
 
     let cancel_stats = cancel_root.clone();
-    tokio::spawn(async move {
+    tasks.spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(60));
         interval.tick().await;
         loop {
@@ -2159,17 +2168,23 @@ pub async fn run_proxy(
             _ = cancel_root.cancelled() => {
                 break;
             }
+            Some(result) = tasks.join_next(), if !tasks.is_empty() => {
+                if let Err(err) = result {
+                    lwarn!("Proxy task ended unexpectedly: {}", err);
+                }
+            }
             accept = listener.accept() => {
                 match accept {
                     Ok((conn, _)) => {
                         let p = pools.clone();
                         let cancel = cancel_root.child_token();
-                        tokio::spawn(async move {
+                        tasks.spawn(async move {
                             handle_client(p, conn, cancel).await;
                         });
                     }
-                    Err(_) => {
-                        continue;
+                    Err(err) => {
+                        lwarn!("Accept failed: {}", err);
+                        tokio::time::sleep(Duration::from_millis(100)).await;
                     }
                 }
             }
@@ -2178,8 +2193,7 @@ pub async fn run_proxy(
 
     drop(listener);
     cancel_root.cancel();
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    pools.close_all().await;
+    tasks.shutdown().await;
     Ok(())
 }
 

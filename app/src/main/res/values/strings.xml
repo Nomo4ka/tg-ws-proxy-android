@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">Telegram WS Proxy Local</string>
     <string name="status_connecting">Connecting</string>
-    <string name="status_connected">Connected</string>
+    <string name="status_connected">Proxy is running</string>
     <string name="status_disconnected">Disconnected</string>
     <string name="section_launch">Launch</string>
     <string name="apply_in_telegram">Apply in Telegram</string>
@@ -119,12 +119,20 @@
     <string name="notification_channel_description">Proxy server status notification</string>
     <string name="notification_restart">Restart</string>
     <string name="notification_disconnect">Disconnect</string>
-    <string name="tile_connected">Connected</string>
+    <string name="tile_connected">Running</string>
     <string name="tile_disconnected">Disconnected</string>
     <string name="interval_7h">7 h</string>
     <string name="interval_24h">24 h</string>
     <string name="interval_48h">48 h</string>
     <string name="interval_never">Never</string>
     <string name="interval_hours">%1$d h</string>
-    <string name="port_is_not_available">Port %1$d is in use, please try another one</string>
+    <string name="port_is_not_available">Port %1$d is busy. Choose another port in Settings.</string>
+    <string name="proxy_start">Start proxy</string>
+    <string name="proxy_start_failed">Could not start the proxy. Check the logs.</string>
+    <string name="proxy_stop_failed">Could not confirm that the proxy stopped. Check the logs.</string>
+    <string name="proxy_bind_failed">Cannot open port %1$d. Check the local address and port in Settings.</string>
+    <string name="proxy_bind_timeout">Opening the local port timed out. Check the local address.</string>
+    <string name="session_summary">%1$s  ·  Active connections %2$d</string>
+    <string name="apply_link">Link</string>
+    <string name="apply_packages">Apps</string>
 </resources>

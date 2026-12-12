@@ -100,7 +100,7 @@ jobs:
       - name: Build universal APK
         run: |
           java -classpath gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain \
-            --no-daemon :app:assembleUniversalRelease
+            --no-daemon :app:testUniversalDebugUnitTest :app:assembleUniversalRelease
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:

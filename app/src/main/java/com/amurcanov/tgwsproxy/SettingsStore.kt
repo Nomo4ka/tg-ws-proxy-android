@@ -92,11 +92,14 @@ class SettingsStore(private val context: Context) {
     val logShowInfo: Flow<Boolean> = context.dataStore.data.map { it[Keys.LOG_SHOW_INFO] ?: DEFAULT_LOG_SHOW_INFO }
     val logShowError: Flow<Boolean> = context.dataStore.data.map { it[Keys.LOG_SHOW_ERROR] ?: DEFAULT_LOG_SHOW_ERROR }
     val logShowNull: Flow<Boolean> = context.dataStore.data.map { it[Keys.LOG_SHOW_NULL] ?: false }
-    val updateLastCheckAt: Flow<Long> = context.dataStore.data.map { it[Keys.UPDATE_LAST_CHECK_AT] ?: 0L }
     val updateLatestVersion: Flow<String> = context.dataStore.data.map { it[Keys.UPDATE_LATEST_VERSION] ?: "" }
     val updateLastError: Flow<String> = context.dataStore.data.map { it[Keys.UPDATE_LAST_ERROR] ?: "" }
-    val updateCheckIntervalHours: Flow<Int> = context.dataStore.data.map {
-        it[Keys.UPDATE_CHECK_INTERVAL_HOURS] ?: DEFAULT_UPDATE_CHECK_INTERVAL_HOURS
+    internal val updateSchedule: Flow<UpdateSchedule> = context.dataStore.data.map {
+        UpdateSchedule(
+            it[Keys.UPDATE_CHECK_INTERVAL_HOURS] ?: DEFAULT_UPDATE_CHECK_INTERVAL_HOURS,
+            it[Keys.UPDATE_LAST_CHECK_AT] ?: 0L,
+            !it[Keys.UPDATE_LAST_ERROR].isNullOrBlank()
+        )
     }
     val updatePostponeUntil: Flow<Long> = context.dataStore.data.map { it[Keys.UPDATE_POSTPONE_UNTIL] ?: 0L }
     val updatePostponeVersion: Flow<String> = context.dataStore.data.map { it[Keys.UPDATE_POSTPONE_VERSION] ?: "" }
@@ -144,7 +147,7 @@ class SettingsStore(private val context: Context) {
     suspend fun saveUpdateState(lastCheckAt: Long, latestVersion: String, error: String) {
         context.dataStore.edit {
             it[Keys.UPDATE_LAST_CHECK_AT] = lastCheckAt
-            it[Keys.UPDATE_LATEST_VERSION] = latestVersion
+            if (latestVersion.isNotBlank()) it[Keys.UPDATE_LATEST_VERSION] = latestVersion
             it[Keys.UPDATE_LAST_ERROR] = error
         }
     }

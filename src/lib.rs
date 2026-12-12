@@ -10,11 +10,11 @@ use config::*;
 use once_cell::sync::OnceCell;
 use parking_lot::Mutex;
 use proxy::{parse_cidr_pool, run_proxy, ProxyPools};
-use std::collections::HashMap;
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::runtime::Runtime;
 use tokio_util::sync::CancellationToken;
 
@@ -74,66 +74,50 @@ pub unsafe extern "C" fn StartProxy(
     }
 
     let host = cstr_to_string(c_host);
-    let go_port = port as u16;
+    if !(1..=65535).contains(&port) || host.trim().is_empty() {
+        return -2;
+    }
+    let port = port as u16;
     let dc_ips_str = cstr_to_string(c_dc_ips);
     let secret_str = cstr_to_string(c_secret);
     let is_verbose = verbose != 0;
 
-    init_logging(is_verbose);
-    cfproxy::clear_cfproxy_429_cooldowns();
-
-    if secret_str.len() == 32 {
-        if hex::decode(&secret_str).is_ok() {
-            *PROXY_SECRET.write() = secret_str.clone();
-        }
+    if secret_str.len() != 32 || hex::decode(&secret_str).is_err() {
+        return -2;
     }
 
-    cfproxy::init_cfproxy_domains();
-
-    let dc_opt_map: HashMap<i32, String> = parse_cidr_pool(&dc_ips_str);
-
+    init_logging(is_verbose);
     let rt = runtime();
+    // Bind exactly once. A failed start must not change the previous key or leave
+    // a task behind that can open the port after the caller has given up.
+    let listener = match rt.block_on(async {
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            tokio::net::TcpListener::bind((host.as_str(), port)),
+        ).await
+    }) {
+        Ok(Ok(listener)) => listener,
+        Ok(Err(err)) if err.kind() == std::io::ErrorKind::AddrInUse => return -3,
+        Ok(Err(err)) => {
+            lerror!("Cannot bind listener: {}", err);
+            return -4;
+        }
+        Err(_) => return -5,
+    };
+    *PROXY_SECRET.write() = secret_str;
+    cfproxy::clear_cfproxy_429_cooldowns();
+    cfproxy::init_cfproxy_domains();
+    let dc_opt_map = parse_cidr_pool(&dc_ips_str);
     let cancel_tasks = CancellationToken::new();
     let pools = Arc::new(ProxyPools::new(cancel_tasks.clone()));
 
-    // Канал готовности: ждём успешного bind перед возвратом
-    let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
-
     let pools_task = pools.clone();
-    let host_task = host.clone();
-    let map_task = dc_opt_map.clone();
     let cancel_root = cancel_tasks.clone();
-
     let handle = rt.spawn(async move {
-        // Предварительный bind для сигнала готовности
-        let addr = format!("{}:{}", host_task, go_port);
-        match tokio::net::TcpListener::bind(&addr).await {
-            Ok(listener) => {
-                let _ = tx.send(Ok(()));
-                if let Err(e) =
-                    run_proxy(pools_task, host_task, go_port, map_task, cancel_root, listener).await
-                {
-                    lerror!("listen on {}: {}", addr, e);
-                }
-            }
-            Err(e) => {
-                let _ = tx.send(Err(format!("listen on {}: {}", addr, e)));
-            }
+        if let Err(e) = run_proxy(pools_task, host, port, dc_opt_map, cancel_root, listener).await {
+            lerror!("Proxy listener stopped: {}", e);
         }
     });
-
-    // Ждём результат bind
-    match rx.recv() {
-        Ok(Ok(())) => {}
-        Ok(Err(_)) => {
-            handle.abort();
-            return -3;
-        }
-        Err(_) => {
-            handle.abort();
-            return -3;
-        }
-    }
 
     *guard = Some(ProxyState {
         pools,
@@ -159,13 +143,16 @@ pub extern "C" fn StopProxy() -> c_int {
     state.cancel_tasks.cancel();
 
     let rt = runtime();
-    let pools = state.pools.clone();
-    let handle = state.handle;
+    let pools = state.pools;
+    let mut handle = state.handle;
     rt.block_on(async move {
         linfo!("StopProxy: waiting for proxy tasks to finish (max 2s)");
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(2), handle).await;
+        if tokio::time::timeout(Duration::from_secs(2), &mut handle).await.is_err() {
+            lwarn!("StopProxy: aborting overdue listener");
+            handle.abort();
+            let _ = handle.await;
+        }
         linfo!("StopProxy: closing pool connections");
-        pools.close_all().await;
         pools.reset().await;
         linfo!("StopProxy: done");
     });
@@ -290,7 +277,8 @@ pub unsafe extern "C" fn SetSecret(c_secret: *const c_char) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn GetStats() -> *mut c_char {
-    let s = STATS.summary();
+    let s = format!("{} up_bytes={} down_bytes={}", STATS.summary(),
+        STATS.bytes_up.load(Ordering::Relaxed), STATS.bytes_down.load(Ordering::Relaxed));
     CString::new(s).unwrap_or_default().into_raw()
 }
 
@@ -316,5 +304,56 @@ pub unsafe extern "C" fn FreeString(p: *mut c_char) {
     }
     unsafe {
         let _ = CString::from_raw(p);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+    use std::net::{TcpListener, TcpStream};
+    use std::time::Instant;
+
+    // The exported API owns a single process-wide listener. Exercise the
+    // complete lifecycle in one test so parallel tests never share a port.
+    #[test]
+    fn restart_with_pending_clients_and_failed_starts() {
+        SetPoolSize(0);
+        unsafe { SetCfProxyConfig(0, 0, c"".as_ptr()) };
+        let start = |port, key: &CStr| unsafe {
+            StartProxy(c"127.0.0.1".as_ptr(), port, c"".as_ptr(), key.as_ptr(), 0)
+        };
+        let key = c"0123456789abcdef0123456789abcdef";
+        let busy = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = busy.local_addr().unwrap();
+        let port = i32::from(addr.port());
+        assert_eq!(start(port, key), -3);
+        drop(busy);
+        for invalid in [-1, 0, 65536] {
+            assert_eq!(start(invalid, key), -2);
+        }
+        assert_eq!(start(port, c"bad-key"), -2);
+        assert_eq!(start(port, c"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"), -2);
+        for _ in 0..10 {
+            assert_eq!(start(port, key), 0);
+            assert_eq!(start(port, key), -1);
+            let clients: Vec<_> = (0..4).map(|_| TcpStream::connect(addr).unwrap()).collect();
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while STATS.connections_active.load(Ordering::Relaxed) != 4 {
+                assert!(Instant::now() < deadline, "listener did not accept clients");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert_eq!(StopProxy(), 0);
+            assert_eq!(StopProxy(), -1);
+            assert_eq!(STATS.connections_active.load(Ordering::Relaxed), 0);
+            for mut client in clients {
+                client.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+                match client.read(&mut [0]) {
+                    Ok(0) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {}
+                    other => panic!("client survived stop: {other:?}"),
+                }
+            }
+        }
     }
 }

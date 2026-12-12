@@ -166,10 +166,7 @@ fun MainContent(settingsStore: SettingsStore) {
     val scope = rememberCoroutineScope()
     val updatePostponeUntil by settingsStore.updatePostponeUntil.collectAsStateWithLifecycle(initialValue = 0L)
     val updatePostponeVersion by settingsStore.updatePostponeVersion.collectAsStateWithLifecycle(initialValue = "")
-    val updateCheckIntervalHours by settingsStore.updateCheckIntervalHours.collectAsStateWithLifecycle(
-        initialValue = UPDATE_CHECK_NEVER
-    )
-    val updateLastCheckAt by settingsStore.updateLastCheckAt.collectAsStateWithLifecycle(initialValue = 0L)
+    val schedule by settingsStore.updateSchedule.collectAsStateWithLifecycle(initialValue = null)
     var pendingRelease by remember { mutableStateOf<AppReleaseInfo?>(null) }
     val currentVersion = remember { "v${BuildConfig.VERSION_NAME.removePrefix("v")}" }
     val currentUpdatePostponeUntil by rememberUpdatedState(updatePostponeUntil)
@@ -188,30 +185,11 @@ fun MainContent(settingsStore: SettingsStore) {
         onDispose { LogManager.stopListening() }
     }
 
-    LaunchedEffect(updateCheckIntervalHours, updateLastCheckAt) {
-        if (updateCheckIntervalHours == UPDATE_CHECK_NEVER) return@LaunchedEffect
-
-        val intervalMillis = updateIntervalHoursToMillis(updateCheckIntervalHours)
-            ?: updateIntervalHoursToMillis(DEFAULT_UPDATE_CHECK_INTERVAL_HOURS)
-            ?: 12L * 60L * 60L * 1000L
-
-        if (updateLastCheckAt > 0L) {
-            val nextCheckAt = updateLastCheckAt + intervalMillis
-            val now = System.currentTimeMillis()
-            if (nextCheckAt > now) {
-                delay(nextCheckAt - now)
-            }
-        }
-
-        if (!isActive) return@LaunchedEffect
-
+    LaunchedEffect(schedule) {
+        val wait = schedule?.delayMillis(System.currentTimeMillis()) ?: return@LaunchedEffect
+        delay(wait)
         val checkedAt = System.currentTimeMillis()
         val release = fetchLatestReleaseInfo()
-        settingsStore.saveUpdateState(
-            lastCheckAt = checkedAt,
-            latestVersion = release?.versionTag ?: "",
-            error = if (release == null) context.getString(R.string.update_check_failed_short) else ""
-        )
 
         if (release == null) {
             Log.w("TgWsProxy", "[WARN] Update check: no release info, local=$currentVersion")
@@ -229,6 +207,12 @@ fun MainContent(settingsStore: SettingsStore) {
                 pendingRelease = release
             }
         }
+        // Persist last. Changing the schedule restarts this effect.
+        settingsStore.saveUpdateState(
+            lastCheckAt = checkedAt,
+            latestVersion = release?.versionTag ?: "",
+            error = if (release == null) context.getString(R.string.update_check_failed_short) else ""
+        )
     }
 
     Scaffold(

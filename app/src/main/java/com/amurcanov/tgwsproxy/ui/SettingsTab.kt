@@ -60,7 +60,8 @@ fun openTelegram(context: Context, url: String) {
 fun SettingsTab(settingsStore: SettingsStore) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val isRunning by ProxyService.isRunning.collectAsStateWithLifecycle()
+    val status by ProxyService.status.collectAsStateWithLifecycle()
+    val isRunning = !status.canStart
 
     val isReady by settingsStore.isReady.collectAsStateWithLifecycle(initialValue = false)
     val isExperimental by settingsStore.isExperimentalMode.collectAsStateWithLifecycle(initialValue = false)

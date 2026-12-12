@@ -74,18 +74,16 @@ object NativeProxy {
         ProxyLibrary.INSTANCE.SetProxyProtocol(if (v) 1 else 0)
     }
 
-    /** Returns the full secret with correct prefix (dd or ee+domain_hex) */
-    fun getSecretWithPrefix(): String? {
-        val ptr = ProxyLibrary.INSTANCE.GetSecretWithPrefix() ?: return null
-        val res = ptr.getString(0)
-        ProxyLibrary.INSTANCE.FreeString(ptr)
-        return res
-    }
+    fun getSecretWithPrefix(): String? = readString(ProxyLibrary.INSTANCE.GetSecretWithPrefix())
 
-    fun getStats(): String? {
-        val ptr = ProxyLibrary.INSTANCE.GetStats() ?: return null
-        val res = ptr.getString(0)
-        ProxyLibrary.INSTANCE.FreeString(ptr)
-        return res
+    fun getStats(): String? = readString(ProxyLibrary.INSTANCE.GetStats())
+
+    private fun readString(ptr: Pointer?): String? {
+        if (ptr == null) return null
+        return try {
+            ptr.getString(0)
+        } finally {
+            ProxyLibrary.INSTANCE.FreeString(ptr)
+        }
     }
 }

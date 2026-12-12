@@ -2,13 +2,15 @@
   
   # Telegram WS Proxy Android
 <br>
-  <img src="https://img.shields.io/badge/Android-SDK_24--36-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android SDK">
-  <img src="https://img.shields.io/badge/Rust-1.70+-000000?style=for-the-badge&logo=rust&logoColor=white" alt="Rust Version">
-  <img src="https://img.shields.io/badge/Kotlin-Native-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white" alt="Kotlin">
+  <img src="https://img.shields.io/badge/Android-5.0+-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android 5.0+">
+  <img src="https://img.shields.io/badge/Rust-1.96-000000?style=for-the-badge&logo=rust&logoColor=white" alt="Rust 1.96">
+  <img src="https://img.shields.io/badge/Kotlin-Compose-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white" alt="Kotlin Compose">
 </div>
 <br>
 
-**TG WS Proxy Android** — это локальный **MTProto-прокси** для Telegram на Android. Приложение помогает частично решать проблемы и в ряде сценариев ускоряет работу мессенджера, перенаправляя трафик через защищённые CloudFlare WebSocket-соединения или напрямую к датацентрам Telegram.
+**Telegram WS Proxy Local** — локальный MTProto-прокси для Telegram на Android. [Скачать последний выпуск для ARM32 и ARM64](https://github.com/Nomo4ka/tg-ws-proxy-android/releases/latest).
+
+В версии **1.2.6-local** главный экран показывает время работы, число активных соединений и объём полученных и отправленных данных. Счётчики обновляются раз в три секунды и сбрасываются при перезапуске прокси. Статус «Прокси запущен» означает, что приложение открыло локальный порт. Соединение с Telegram можно проверить в настройках самого мессенджера.
 
 ---
 
@@ -43,7 +45,7 @@ Telegram Android → Локальный MTProto (по умолчанию 127.0.0
 2. Установите приложение на ваш Android-смартфон.
 3. Откройте **TG WS Proxy Android**.
 4. Ознакомьтесь со справкой внутри приложения.
-5. Нажмите **«Запустить прокси»** — появится уведомление о работе в фоновом режиме.
+5. Нажмите на логотип на главном экране и дождитесь статуса **«Прокси запущен»**. Если порт занят, выберите другой в настройках.
 6. Нажмите **«Применить в Telegram»** — откроется Telegram-клиент, где останется только подтвердить подключение.
 
 ---

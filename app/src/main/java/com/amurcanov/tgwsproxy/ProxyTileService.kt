@@ -23,13 +23,8 @@ class ProxyTileService : TileService() {
         super.onStartListening()
         listenJob?.cancel()
         listenJob = scope.launch {
-            ProxyService.isRunning.collectLatest { isRunning ->
-                renderTile(
-                    if (isRunning) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-                )
-            }
+            ProxyService.status.collectLatest { renderTile() }
         }
-        renderTile()
     }
 
     override fun onStopListening() {
@@ -43,18 +38,14 @@ class ProxyTileService : TileService() {
 
         val toggleAction: () -> Unit = {
             scope.launch {
-                val wasRunning = ProxyService.isRunning.value
-                if (wasRunning) {
-                    renderTile(Tile.STATE_INACTIVE)
-                    ProxyController.stop(this@ProxyTileService)
-                } else {
-                    val started = ProxyController.startFromSavedSettings(
+                val state = ProxyService.status.value
+                if (state.canStart) {
+                    ProxyController.startFromSavedSettings(
                         context = this@ProxyTileService,
                         showInvalidPortToast = true
                     )
-                    renderTile(
-                        if (started) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-                    )
+                } else if (state != ProxyStatus.Stopping) {
+                    ProxyController.stop(this@ProxyTileService)
                 }
             }
         }
@@ -72,28 +63,37 @@ class ProxyTileService : TileService() {
         super.onDestroy()
     }
 
-    private fun renderTile(overrideState: Int? = null) {
+    private fun renderTile() {
         qsTile?.apply {
             label = "Telegram WS Proxy"
             icon = Icon.createWithResource(this@ProxyTileService, R.drawable.ic_qs_proxy_t)
-            state = overrideState ?: if (ProxyService.isRunning.value) {
-                Tile.STATE_ACTIVE
-            } else {
-                Tile.STATE_INACTIVE
+            val status = ProxyService.status.value
+            state = when (status) {
+                is ProxyStatus.Running -> Tile.STATE_ACTIVE
+                ProxyStatus.Stopping -> Tile.STATE_UNAVAILABLE
+                else -> Tile.STATE_INACTIVE
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                subtitle = if (state == Tile.STATE_ACTIVE) getString(R.string.tile_connected) else getString(R.string.tile_disconnected)
+                subtitle = getString(when (status) {
+                    is ProxyStatus.Running -> R.string.tile_connected
+                    ProxyStatus.Starting -> R.string.status_connecting
+                    ProxyStatus.Restarting -> R.string.notification_restarting
+                    ProxyStatus.Stopping -> R.string.notification_stopping
+                    else -> R.string.tile_disconnected
+                })
             }
             contentDescription = label
             updateTile()
         }
     }
+}
 
-    companion object {
-        fun requestSync(context: Context) {
-            runCatching {
-                requestListeningState(context, ComponentName(context, ProxyTileService::class.java))
-            }
+// Some supported devices predate TileService. Keep the guard outside the class
+// so these devices can start the proxy without loading its unavailable superclass.
+internal fun syncProxyTile(context: Context) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        runCatching {
+            TileService.requestListeningState(context, ComponentName(context, ProxyTileService::class.java))
         }
     }
 }

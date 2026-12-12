@@ -27,6 +27,15 @@ fun updateIntervalHoursToMillis(hours: Int): Long? = when {
     else -> hours * 60L * 60L * 1000L
 }
 
+internal data class UpdateSchedule(val hours: Int, val lastAttempt: Long, val failed: Boolean) {
+    fun delayMillis(now: Long): Long? {
+        val interval = updateIntervalHoursToMillis(hours) ?: return null
+        if (lastAttempt <= 0L || lastAttempt > now) return 0L
+        val wait = if (failed) minOf(interval, 30L * 60 * 1000) else interval
+        return (wait - (now - lastAttempt)).coerceAtLeast(0L)
+    }
+}
+
 fun updateIntervalLabel(context: Context, hours: Int): String = when (hours) {
     7 -> context.getString(R.string.interval_7h)
     24 -> context.getString(R.string.interval_24h)

@@ -17,6 +17,8 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.clickable
@@ -47,6 +49,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amurcanov.tgwsproxy.BuildConfig
 import com.amurcanov.tgwsproxy.ProxyController
 import com.amurcanov.tgwsproxy.ProxyService
+import com.amurcanov.tgwsproxy.ProxyStatus
+import com.amurcanov.tgwsproxy.formatBytes
 import com.amurcanov.tgwsproxy.SettingsStore
 import com.amurcanov.tgwsproxy.R
 import kotlinx.coroutines.launch
@@ -54,10 +58,10 @@ import kotlinx.coroutines.launch
 @Composable
 fun ConnectionTab(settingsStore: SettingsStore) {
     val context = LocalContext.current
-    val isRunning by ProxyService.isRunning.collectAsStateWithLifecycle()
-    val endpoint by ProxyService.endpoint.collectAsStateWithLifecycle()
+    val status by ProxyService.status.collectAsStateWithLifecycle()
+    val endpoint = status as? ProxyStatus.Running
+    val isRunning = endpoint != null
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
-    val isVerifiedRunning by ProxyService.isVerifiedRunning.collectAsStateWithLifecycle()
 
     val isReady by settingsStore.isReady.collectAsStateWithLifecycle(initialValue = false)
 
@@ -86,17 +90,14 @@ fun ConnectionTab(settingsStore: SettingsStore) {
         return
     }
 
-    var isStarting by remember { mutableStateOf(false) }
-    val statusText = when {
-        isVerifiedRunning -> stringResource(R.string.status_connected)
-        isStarting || isRunning -> stringResource(R.string.status_connecting)
-        else -> stringResource(R.string.status_disconnected)
-    }
-
-    LaunchedEffect(isRunning, isVerifiedRunning) {
-        if (isVerifiedRunning || !isRunning) {
-            isStarting = false
-        }
+    var submitting by remember { mutableStateOf(false) }
+    val statusText = when (val state = status) {
+        is ProxyStatus.Running -> stringResource(R.string.status_connected)
+        is ProxyStatus.Failed -> state.message
+        ProxyStatus.Starting -> stringResource(R.string.status_connecting)
+        ProxyStatus.Restarting -> stringResource(R.string.notification_restarting)
+        ProxyStatus.Stopping -> stringResource(R.string.notification_stopping)
+        ProxyStatus.Idle -> stringResource(R.string.status_disconnected)
     }
 
     val port = endpoint?.port ?: savedPort.toIntOrNull() ?: 1443
@@ -114,16 +115,15 @@ fun ConnectionTab(settingsStore: SettingsStore) {
     var applyMode by rememberSaveable { mutableStateOf("packages") }
 
     val connectAction = {
-        if (!isRunning && !isStarting) {
-            isStarting = true
+        if (status.canStart && !submitting) {
+            submitting = true
             scope.launch {
-                val started = ProxyController.startFromSavedSettings(
-                    context = context,
-                    showInvalidPortToast = true
-                )
-                if (!started) {
-                    isStarting = false
-                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                val started = try {
+                    ProxyController.startFromSavedSettings(context, showInvalidPortToast = true)
+                } finally {
+                    submitting = false
+                }
+                if (started && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                     context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                 ) {
                     val preferences = context.getSharedPreferences("permissions", Context.MODE_PRIVATE)
@@ -137,20 +137,20 @@ fun ConnectionTab(settingsStore: SettingsStore) {
     }
 
     val disconnectAction = {
-        if (isRunning || isStarting) {
+        if (!status.canStart && status != ProxyStatus.Stopping) {
             ProxyController.stop(context)
         }
     }
 
-    val isActiveVisual = isRunning || isStarting
+    val isActiveVisual = !status.canStart
     val logoScale by animateFloatAsState(
         targetValue = if (isActiveVisual) 1.12f else 0.94f,
         animationSpec = tween(durationMillis = 650, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)),
         label = "logo_scale"
     )
     val verifiedReveal by animateFloatAsState(
-        targetValue = if (isVerifiedRunning) 1f else 0f,
-        animationSpec = if (isVerifiedRunning) {
+        targetValue = if (isRunning) 1f else 0f,
+        animationSpec = if (isRunning) {
             tween(durationMillis = 620, easing = FastOutSlowInEasing)
         } else {
             snap()
@@ -159,7 +159,7 @@ fun ConnectionTab(settingsStore: SettingsStore) {
     )
     val logoInteractionSource = remember { MutableInteractionSource() }
     val statusColor by animateColorAsState(
-        targetValue = if (isVerifiedRunning) {
+        targetValue = if (isRunning) {
             MaterialTheme.colorScheme.primary
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
@@ -171,7 +171,7 @@ fun ConnectionTab(settingsStore: SettingsStore) {
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 20.dp)
-            .padding(top = 0.dp, bottom = 16.dp)
+            .padding(bottom = 16.dp)
     ) {
         Row(
             modifier = Modifier
@@ -191,7 +191,8 @@ fun ConnectionTab(settingsStore: SettingsStore) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f),
+                .weight(1f)
+                .verticalScroll(rememberScrollState()),
             contentAlignment = Alignment.Center
         ) {
             AppSectionCard(
@@ -209,6 +210,8 @@ fun ConnectionTab(settingsStore: SettingsStore) {
                             .size(180.dp)
                             .clip(RoundedCornerShape(40.dp))
                             .clickable(
+                                enabled = !submitting && status != ProxyStatus.Stopping,
+                                onClickLabel = stringResource(if (isActiveVisual) R.string.notification_disconnect else R.string.proxy_start),
                                 interactionSource = logoInteractionSource,
                                 indication = null,
                                 onClick = if (isActiveVisual) disconnectAction else connectAction
@@ -249,9 +252,11 @@ fun ConnectionTab(settingsStore: SettingsStore) {
                         text = statusText,
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Bold,
-                        color = statusColor,
+                        color = if (status is ProxyStatus.Failed) MaterialTheme.colorScheme.error else statusColor,
                         textAlign = TextAlign.Center
                     )
+
+                    if (isRunning) SessionSummary()
 
                     Column(
                         modifier = Modifier.fillMaxWidth(),
@@ -289,20 +294,20 @@ fun ConnectionTab(settingsStore: SettingsStore) {
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             ModeChip(
-                                label = "Пакеты",
+                                label = stringResource(R.string.apply_packages),
                                 selected = applyMode == "packages",
                                 modifier = Modifier.weight(1f).height(48.dp)
                             ) { applyMode = "packages" }
                             ModeChip(
-                                label = "Ссылка",
+                                label = stringResource(R.string.apply_link),
                                 selected = applyMode == "link",
                                 modifier = Modifier.weight(1f).height(48.dp)
                             ) { applyMode = "link" }
                         }
 
                         ProxyStatusPanel(
-                            cfEnabled = savedCfEnabled,
-                            poolSize = savedPoolSize,
+                            cfEnabled = endpoint?.cfEnabled ?: savedCfEnabled,
+                            poolSize = endpoint?.poolSize ?: savedPoolSize,
                             port = port.toString(),
                             version = currentVersion
                         )
@@ -342,6 +347,35 @@ fun ConnectionTab(settingsStore: SettingsStore) {
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SessionSummary() {
+    val stats by ProxyService.stats.collectAsStateWithLifecycle()
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                stringResource(R.string.session_summary, stats.duration, stats.active),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                "↓ ${formatBytes(stats.downloaded)}     ↑ ${formatBytes(stats.uploaded)}",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                textAlign = TextAlign.Center
+            )
         }
     }
 }

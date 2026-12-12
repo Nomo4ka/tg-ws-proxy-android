@@ -2,6 +2,7 @@ package com.amurcanov.tgwsproxy
 
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.first
@@ -20,7 +21,7 @@ object ProxyController {
             if (showInvalidPortToast) {
                 Toast.makeText(context, context.getString(R.string.invalid_port), Toast.LENGTH_SHORT).show()
             }
-            ProxyTileService.requestSync(context)
+            syncProxyTile(context)
             return false
         }
 
@@ -53,24 +54,33 @@ object ProxyController {
             }
         }.joinToString(",")
 
-        ContextCompat.startForegroundService(
-            context,
-            Intent(context, ProxyService::class.java).apply {
-                action = ProxyService.ACTION_START
-                putExtra(ProxyService.EXTRA_BIND_IP, bindIp)
-                putExtra(ProxyService.EXTRA_PORT, port)
-                putExtra(ProxyService.EXTRA_IPS, parsedIps)
-                putExtra(ProxyService.EXTRA_POOL_SIZE, poolSize)
-                putExtra(ProxyService.EXTRA_CFPROXY_ENABLED, cfEnabled)
-                putExtra(ProxyService.EXTRA_CFPROXY_PRIORITY, true)
-                putExtra(
-                    ProxyService.EXTRA_CFPROXY_DOMAIN,
-                    if (customCfDomainEnabled && cfEnabled) customCfDomain else ""
-                )
-                putExtra(ProxyService.EXTRA_SECRET_KEY, secretKey)
+        try {
+            ContextCompat.startForegroundService(
+                context,
+                Intent(context, ProxyService::class.java).apply {
+                    action = ProxyService.ACTION_START
+                    putExtra(ProxyService.EXTRA_BIND_IP, bindIp)
+                    putExtra(ProxyService.EXTRA_PORT, port)
+                    putExtra(ProxyService.EXTRA_IPS, parsedIps)
+                    putExtra(ProxyService.EXTRA_POOL_SIZE, poolSize)
+                    putExtra(ProxyService.EXTRA_CFPROXY_ENABLED, cfEnabled)
+                    putExtra(ProxyService.EXTRA_CFPROXY_PRIORITY, true)
+                    putExtra(
+                        ProxyService.EXTRA_CFPROXY_DOMAIN,
+                        if (customCfDomainEnabled && cfEnabled) customCfDomain else ""
+                    )
+                    putExtra(ProxyService.EXTRA_SECRET_KEY, secretKey)
+                }
+            )
+        } catch (e: RuntimeException) {
+            Log.w("ProxyController", "Android refused service startup", e)
+            if (showInvalidPortToast) {
+                Toast.makeText(context, R.string.proxy_start_failed, Toast.LENGTH_LONG).show()
             }
-        )
-        ProxyTileService.requestSync(context)
+            syncProxyTile(context)
+            return false
+        }
+        syncProxyTile(context)
         return true
     }
 
@@ -80,7 +90,7 @@ object ProxyController {
                 action = ProxyService.ACTION_STOP
             }
         )
-        ProxyTileService.requestSync(context)
+        syncProxyTile(context)
     }
 
     private fun MutableList<String>.appendDc(dc: Int, value: String) {
